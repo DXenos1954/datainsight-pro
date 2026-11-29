@@ -14,6 +14,7 @@ import {
   Sparkles,
   Table as TableIcon,
   Upload,
+  User as UserIcon,
 } from 'lucide-react';
 import {
   ChartSuggestion,
@@ -40,6 +41,7 @@ import {
   exportPresentationPPTX,
   exportStatsToExcel,
   exportSummaryToWord,
+  exportValidationReportExcel,
 } from './lib/exporters';
 import { DataView } from './components/DataView';
 import { StatsView } from './components/StatsView';
@@ -50,6 +52,8 @@ import { ChartRenderer } from './components/ChartRenderer';
 import { AuthView } from './components/AuthView';
 import { BillingModal } from './components/BillingModal';
 import { AdminPanel } from './components/AdminPanel';
+import { AccountModal } from './components/AccountModal';
+import { LegalModal, LegalTab } from './components/LegalModal';
 import { cn } from './lib/utils';
 
 const DEFAULT_CLEANING_OPTIONS: CleaningOptions = {
@@ -75,6 +79,8 @@ export default function App() {
   const [stripeConfigured, setStripeConfigured] = useState(false);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null);
   const [showBillingModal, setShowBillingModal] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
 
@@ -84,6 +90,7 @@ export default function App() {
   const [currentSheet, setCurrentSheet] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [sheetMeta, setSheetMeta] = useState<WorksheetMeta | null>(null);
+  const [cellOverrides, setCellOverrides] = useState<Record<string, string>>({});
 
   const [cleaningOptions, setCleaningOptions] = useState<CleaningOptions>(
     DEFAULT_CLEANING_OPTIONS
@@ -156,16 +163,45 @@ export default function App() {
     );
   }, [sheetMeta, cleaningOptions.autoFixErrors]);
 
-  // Step 2: Clean dataset reactively from mathematically validated rows
+  // Step 2: Clean dataset reactively from mathematically validated rows + manual inline cell edits
   const cleanedResult = useMemo(() => {
     if (!sheetMeta || !validationResult) return null;
-    return cleanDataset(
+    const baseClean = cleanDataset(
       validationResult.rawRows,
       validationResult.rawDisplayRows,
       sheetMeta.headers,
       cleaningOptions
     );
-  }, [sheetMeta, validationResult, cleaningOptions]);
+    const overrideKeys = Object.keys(cellOverrides);
+    if (overrideKeys.length === 0) return baseClean;
+
+    const overriddenRaw = baseClean.cleaned.map((row, idx) => {
+      const copy = { ...row };
+      for (const h of sheetMeta.headers) {
+        const key = `${idx}::${h}`;
+        if (key in cellOverrides) {
+          copy[h] = cellOverrides[key];
+        }
+      }
+      return copy;
+    });
+    const overriddenDisplay = baseClean.display.map((row, idx) => {
+      const copy = { ...row };
+      for (const h of sheetMeta.headers) {
+        const key = `${idx}::${h}`;
+        if (key in cellOverrides) {
+          copy[h] = cellOverrides[key];
+        }
+      }
+      return copy;
+    });
+
+    return cleanDataset(overriddenRaw, overriddenDisplay, sheetMeta.headers, {
+      ...cleaningOptions,
+      removeSummaryRows: false,
+      removeDuplicates: false,
+    });
+  }, [sheetMeta, validationResult, cleaningOptions, cellOverrides]);
 
   const data = cleanedResult?.cleaned ?? [];
   const displayData = cleanedResult?.display ?? [];
@@ -332,6 +368,7 @@ export default function App() {
       }
 
       setSheetMeta({ ws, headerRowIndex, headers: computedHeaders });
+      setCellOverrides({});
       setInsights(null);
       setOrderedCharts([]);
       setChatMessages([]);
@@ -585,12 +622,21 @@ export default function App() {
             ) : null}
 
             <button
+              onClick={() => setShowAccountModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+              title={`Προφίλ & Αλλαγή κωδικού (${currentUser.email})`}
+            >
+              <UserIcon className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">{currentUser.name.split(' ')[0]}</span>
+            </button>
+
+            <button
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-              title={`Αποσύνδεση (${currentUser.email})`}
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+              title="Αποσύνδεση"
+              aria-label="Αποσύνδεση"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{currentUser.name.split(' ')[0]}</span>
             </button>
           </div>
         </div>
@@ -794,8 +840,25 @@ export default function App() {
                 cleaningStats={cleaningStats}
                 cleaningLog={cleaningLog}
                 validationReport={validationReport}
+                manualEditCount={Object.keys(cellOverrides).length}
+                onEditCell={(rowIndex, column, nextValue) =>
+                  setCellOverrides((prev) => ({ ...prev, [`${rowIndex}::${column}`]: nextValue }))
+                }
+                onResetManualEdits={() => setCellOverrides({})}
+                onDownloadValidationReport={() => {
+                  if (validationReport) {
+                    exportValidationReportExcel(validationReport, fileName, currentSheet);
+                  }
+                }}
                 onDownloadExcel={() =>
-                  exportCleanedWorkbook(workbook, sheetNames, currentSheet, data, fileName)
+                  exportCleanedWorkbook(
+                    workbook,
+                    sheetNames,
+                    currentSheet,
+                    data,
+                    fileName,
+                    validationReport
+                  )
                 }
                 onDownloadCSV={() => exportCleanedCSV(headers, data, fileName)}
               />
@@ -878,6 +941,36 @@ export default function App() {
         )}
       </main>
 
+      {/* Footer with Legal / GDPR Links */}
+      <footer className="border-t border-slate-200 bg-white py-3.5 px-6 no-print">
+        <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>© {new Date().getFullYear()} DataInsight Pro</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('terms')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Όροι Χρήσης
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('privacy')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Πολιτική Απορρήτου (GDPR)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('refunds')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Πληρωμές &amp; Επιστροφές
+            </button>
+          </div>
+        </div>
+      </footer>
+
       {/* Billing & Plans Modal */}
       <BillingModal
         isOpen={showBillingModal}
@@ -888,6 +981,21 @@ export default function App() {
         stripeConfigured={stripeConfigured}
         paymentSettings={paymentSettings}
         onUserUpdated={(updated) => setCurrentUser(updated)}
+      />
+
+      {/* Account & Change Password Modal */}
+      <AccountModal
+        isOpen={showAccountModal}
+        onClose={() => setShowAccountModal(false)}
+        user={currentUser}
+        onOpenBilling={() => setShowBillingModal(true)}
+      />
+
+      {/* Legal / GDPR Modal */}
+      <LegalModal
+        isOpen={legalModalTab !== null}
+        initialTab={legalModalTab || 'terms'}
+        onClose={() => setLegalModalTab(null)}
       />
 
       {/* Dedicated Print Report Layout */}

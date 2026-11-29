@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  FileText,
   Loader2,
+  Printer,
   Receipt,
   Smartphone,
   Sparkles,
@@ -14,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  InvoiceDetails,
   PaymentProvider,
   PaymentRecord,
   PaymentSettings,
@@ -49,6 +52,13 @@ export const BillingModal: React.FC<BillingModalProps> = ({
   const [selectedPlan, setSelectedPlan] = useState<PlanId>('pro_pack');
   const [method, setMethod] = useState<CheckoutMethod>('iris');
   const [referenceNote, setReferenceNote] = useState('');
+  const [needsInvoice, setNeedsInvoice] = useState(false);
+  const [invoiceDetails, setInvoiceDetails] = useState<InvoiceDetails>({
+    companyName: '',
+    vatNumber: '',
+    taxOffice: '',
+    address: '',
+  });
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -137,6 +147,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
           method,
           referenceNote:
             method === 'iris' || method === 'web_banking' ? referenceNote : undefined,
+          invoiceDetails: needsInvoice ? invoiceDetails : undefined,
         }),
       });
       const data = await res.json();
@@ -177,6 +188,34 @@ export const BillingModal: React.FC<BillingModalProps> = ({
       case 'demo':
         return 'Sandbox';
     }
+  };
+
+  const handlePrintReceipt = (p: PaymentRecord) => {
+    const win = window.open('', '_blank', 'width=720,height=680');
+    if (!win) return;
+    const inv = p.invoiceDetails;
+    const html = `<!doctype html><html lang="el"><head><meta charset="utf-8"><title>Απόδειξη ${p.providerRef}</title>
+      <style>body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;max-width:640px;margin:auto}
+      h1{font-size:20px;margin:0 0 4px} .muted{color:#64748b;font-size:12px}
+      table{width:100%;border-collapse:collapse;margin-top:20px;font-size:13px}
+      th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left}
+      .box{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-top:16px;font-size:12px}
+      .total{font-size:18px;font-weight:700;text-align:right;margin-top:16px}</style></head><body>
+      <h1>DataInsight Pro — Παραστατικό Πληρωμής</h1>
+      <div class="muted">Αρ. Αναφοράς: ${p.providerRef} · Ημερομηνία: ${new Date(p.createdAt).toLocaleString('el-GR')}</div>
+      <div class="box">
+        <strong>Πελάτης:</strong> ${p.userName} (${p.userEmail})<br/>
+        ${inv?.companyName ? `<strong>Επωνυμία:</strong> ${inv.companyName}<br/>` : ''}
+        ${inv?.vatNumber ? `<strong>ΑΦΜ:</strong> ${inv.vatNumber}${inv.taxOffice ? ` · <strong>ΔΟΥ:</strong> ${inv.taxOffice}` : ''}<br/>` : ''}
+        ${inv?.address ? `<strong>Διεύθυνση:</strong> ${inv.address}<br/>` : ''}
+        <strong>Τρόπος Πληρωμής:</strong> ${providerLabel(p.provider)} · <strong>Κατάσταση:</strong> ${statusLabel(p.status)}
+      </div>
+      <table><thead><tr><th>Περιγραφή</th><th>Τύπος</th><th style="text-align:right">Ποσό</th></tr></thead>
+      <tbody><tr><td>DataInsight Pro — ${p.planName}</td><td>${p.billingType === 'monthly' ? 'Μηνιαία Συνδρομή' : 'Εφάπαξ Πακέτο'}</td><td style="text-align:right">€${p.amountEur.toFixed(2)}</td></tr></tbody></table>
+      <div class="total">Σύνολο: €${p.amountEur.toFixed(2)}</div>
+      <script>window.onload=function(){window.print();}</script></body></html>`;
+    win.document.write(html);
+    win.document.close();
   };
 
   const statusBadge = (status: PaymentRecord['status']) => {
@@ -586,6 +625,73 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 </div>
               )}
 
+              {/* Optional Greek Invoice Details (ΑΦΜ / ΔΟΥ / Επωνυμία) */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={needsInvoice}
+                    onChange={(e) => setNeedsInvoice(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600"
+                  />
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  Επιθυμώ έκδοση Τιμολογίου (ΑΦΜ / Επωνυμία / ΔΟΥ)
+                </label>
+
+                {needsInvoice && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Επωνυμία Εταιρείας</label>
+                      <input
+                        type="text"
+                        value={invoiceDetails.companyName || ''}
+                        onChange={(e) =>
+                          setInvoiceDetails({ ...invoiceDetails, companyName: e.target.value })
+                        }
+                        placeholder="π.χ. ΑΛΦΑ ΣΥΜΒΟΥΛΕΥΤΙΚΗ ΙΚΕ"
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">ΑΦΜ</label>
+                      <input
+                        type="text"
+                        value={invoiceDetails.vatNumber || ''}
+                        onChange={(e) =>
+                          setInvoiceDetails({ ...invoiceDetails, vatNumber: e.target.value })
+                        }
+                        placeholder="π.χ. 123456789"
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">ΔΟΥ</label>
+                      <input
+                        type="text"
+                        value={invoiceDetails.taxOffice || ''}
+                        onChange={(e) =>
+                          setInvoiceDetails({ ...invoiceDetails, taxOffice: e.target.value })
+                        }
+                        placeholder="π.χ. ΚΕΦΟΔΕ Αττικής"
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Διεύθυνση Έδρας</label>
+                      <input
+                        type="text"
+                        value={invoiceDetails.address || ''}
+                        onChange={(e) =>
+                          setInvoiceDetails({ ...invoiceDetails, address: e.target.value })
+                        }
+                        placeholder="Οδός, Πόλη, ΤΚ"
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {error && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -665,6 +771,7 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                       <th className="px-3.5 py-2.5 font-semibold">Τρόπος</th>
                       <th className="px-3.5 py-2.5 font-semibold">Κωδικός</th>
                       <th className="px-3.5 py-2.5 font-semibold">Κατάσταση</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Απόδειξη</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -690,6 +797,17 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                           >
                             {statusLabel(p.status)}
                           </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintReceipt(p)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded"
+                            title="Εκτύπωση παραστατικού"
+                          >
+                            <Printer className="w-3 h-3" />
+                            Εκτύπωση
+                          </button>
                         </td>
                       </tr>
                     ))}

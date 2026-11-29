@@ -10,6 +10,7 @@ import {
   User,
 } from 'lucide-react';
 import { PlanInfo, UserProfile } from '../types';
+import { LegalModal, LegalTab } from './LegalModal';
 import { cn } from '../lib/utils';
 
 interface AuthViewProps {
@@ -23,6 +24,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(true);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,6 +34,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
     setError(null);
 
     if (mode === 'register') {
+      if (!acceptedTerms) {
+        setError('Πρέπει να αποδεχτείτε τους Όρους Χρήσης και την Πολιτική Απορρήτου (GDPR).');
+        return;
+      }
       if (name.trim().length < 2) {
         setError('Εισάγετε το ονοματεπώνυμό σας (τουλάχιστον 2 χαρακτήρες).');
         return;
@@ -51,7 +58,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
       const body =
         mode === 'login'
           ? { email: email.trim(), password }
-          : { name: name.trim(), email: email.trim(), password };
+          : { name: name.trim(), email: email.trim(), password, acceptedTerms };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -178,14 +185,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
                     )}
                   >
                     <p className="text-xs font-semibold text-slate-900">{p.name}</p>
-                    <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                      €{p.priceEur}
+                    <div className="flex items-baseline gap-1 mt-1">
+                      <span className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                        €{p.priceEur}
+                      </span>
                       {p.billingType === 'monthly' && (
                         <span className="text-[11px] font-sans font-normal text-slate-500">
-                          /μήνα
+                          / μήνα
                         </span>
                       )}
-                    </p>
+                    </div>
                     <p className="text-[11px] text-slate-500 mt-1">
                       {p.credits < 0 ? 'Απεριόριστες αναλύσεις' : `+${p.credits} αναλύσεις AI`}
                     </p>
@@ -304,23 +313,53 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
               </div>
 
               {mode === 'register' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Επιβεβαίωση κωδικού
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Επαναλάβετε τον κωδικό"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-                    />
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Επιβεβαίωση κωδικού
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Επαναλάβετε τον κωδικό"
+                        className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                      />
+                    </div>
                   </div>
-                </div>
+
+                  <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => setAcceptedTerms(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>
+                      Αποδέχομαι τους{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('terms')}
+                        className="text-blue-600 hover:underline font-medium"
+                      >
+                        Όρους Χρήσης
+                      </button>{' '}
+                      και την{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('privacy')}
+                        className="text-blue-600 hover:underline font-medium"
+                      >
+                        Πολιτική Απορρήτου (GDPR)
+                      </button>
+                      .
+                    </span>
+                  </label>
+                </>
               )}
 
               <button
@@ -346,6 +385,41 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
           </div>
         </div>
       </main>
+
+      <footer className="border-t border-slate-200 bg-white py-4 px-6">
+        <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>© {new Date().getFullYear()} DataInsight Pro — Ανάλυση Δεδομένων &amp; Μαθηματική Επικύρωση</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('terms')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Όροι Χρήσης
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('privacy')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Πολιτική Απορρήτου (GDPR)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('refunds')}
+              className="hover:text-slate-800 hover:underline"
+            >
+              Πληρωμές &amp; Επιστροφές
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <LegalModal
+        isOpen={legalModalTab !== null}
+        initialTab={legalModalTab || 'terms'}
+        onClose={() => setLegalModalTab(null)}
+      />
     </div>
   );
 };

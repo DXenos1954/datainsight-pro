@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
+  KeyRound,
   Loader2,
   RefreshCw,
   Save,
@@ -138,6 +139,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       showToast('Ο χρήστης ενημερώθηκε επιτυχώς.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Σφάλμα ενημέρωσης.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleResetUserPassword = async (user: UserProfile) => {
+    const nextPassword = window.prompt(
+      `Εισάγετε νέο προσωρινό κωδικό (τουλάχιστον 6 χαρακτήρες) για τον χρήστη ${user.email}:`
+    );
+    if (!nextPassword) return;
+    if (nextPassword.length < 6) {
+      setError('Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.');
+      return;
+    }
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: nextPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Αποτυχία επαναφοράς κωδικού.');
+      showToast(data.message || `Ο κωδικός του χρήστη ${user.email} ενημερώθηκε.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Σφάλμα επαναφοράς κωδικού.');
     } finally {
       setBusyId(null);
     }
@@ -534,7 +562,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
                             {new Date(u.createdAt).toLocaleDateString('el-GR')}
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                            <button
+                              disabled={isBusy}
+                              onClick={() => handleResetUserPassword(u)}
+                              className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                              title="Επαναφορά κωδικού πρόσβασης"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                            </button>
                             {!isSelf && (
                               <button
                                 disabled={isBusy}
@@ -629,6 +665,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               {p.note && (
                                 <p className="text-[11px] text-slate-500 truncate max-w-xs">
                                   {p.note}
+                                </p>
+                              )}
+                              {p.invoiceDetails && (
+                                <p className="text-[11px] text-blue-700 font-medium mt-0.5">
+                                  Τιμολόγιο: {[p.invoiceDetails.companyName, p.invoiceDetails.vatNumber ? `ΑΦΜ ${p.invoiceDetails.vatNumber}` : '', p.invoiceDetails.taxOffice ? `ΔΟΥ ${p.invoiceDetails.taxOffice}` : ''].filter(Boolean).join(' · ')}
                                 </p>
                               )}
                             </td>

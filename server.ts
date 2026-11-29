@@ -8,6 +8,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { db, sanitizeUser } from './server/db';
 import { AuthedRequest, requireAuth } from './server/auth';
 import { registerPlatformRoutes, registerStripeWebhookRoute } from './server/routes';
+import { securityHeaders } from './server/security';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -92,6 +93,7 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use(securityHeaders);
 
   // Register Stripe webhook with raw body BEFORE express.json()
   registerStripeWebhookRoute(app);

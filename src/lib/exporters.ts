@@ -13,7 +13,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { ChartSuggestion, DataInsight, DataRow } from '../types';
+import { ChartSuggestion, DataInsight, DataRow, ValidationReport } from '../types';
 import {
   calculateCorrelationMatrix,
   calculateFullStats,
@@ -37,12 +37,79 @@ function baseFileName(fileName: string) {
   return (fileName || 'dataset').replace(/\.[^/.]+$/, '');
 }
 
+function buildValidationAuditSheet(report: ValidationReport): XLSX.WorkSheet {
+  const rows: (string | number)[][] = [
+    ['ΑΝΑΦΟΡΑ ΜΑΘΗΜΑΤΙΚΗΣ ΕΠΙΚΥΡΩΣΗΣ & ΕΛΕΓΧΟΥ ΛΑΘΩΝ'],
+    ['Δείκτης Ακεραιότητας (%)', report.healthScore],
+    ['Συνολικοί Μαθηματικοί Τύποι', report.totalFormulas],
+    ['Έγκυροι Τύποι', report.validFormulas],
+    ['Ασυμφωνίες Τύπων που Διορθώθηκαν', report.fixedFormulaMismatches],
+    ['Σφάλματα Excel που Διορθώθηκαν', report.fixedExcelErrors],
+    ['Μαθηματικές Εκφράσεις που Υπολογίστηκαν', report.fixedMathExpressions],
+    ['Σφάλματα Μορφής / Τυπογραφικά', report.fixedFormatErrors],
+    ['Ασυμφωνίες Γραμμών Συνόλου', report.summaryRowDiscrepancies],
+    ['Προειδοποιήσεις Ακραίων Τιμών (3×IQR)', report.outlierWarnings],
+    [],
+    [
+      'Κελί',
+      'Γραμμή',
+      'Στήλη',
+      'Κατηγορία',
+      'Μαθηματικός Τύπος',
+      'Αρχική Τιμή',
+      'Διορθωμένη Τιμή',
+      'Κατάσταση',
+      'Επεξήγηση',
+    ],
+  ];
+
+  for (const issue of report.issues) {
+    rows.push([
+      issue.cellRef,
+      issue.rowIndex,
+      issue.column,
+      issue.type,
+      issue.formula || '—',
+      issue.originalValue,
+      issue.correctedValue,
+      issue.autoFixed ? 'Διορθώθηκε' : 'Έλεγχος / Προειδοποίηση',
+      issue.message,
+    ]);
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [
+    { wch: 10 },
+    { wch: 9 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 56 },
+  ];
+  return ws;
+}
+
+export function exportValidationReportExcel(
+  report: ValidationReport,
+  fileName: string,
+  currentSheet: string
+) {
+  const wb = XLSX.utils.book_new();
+  const ws = buildValidationAuditSheet(report);
+  XLSX.utils.book_append_sheet(wb, ws, 'Έλεγχος_Λαθών');
+  XLSX.writeFile(wb, `ValidationReport_${baseFileName(fileName)}_${currentSheet.slice(0, 20)}.xlsx`);
+}
+
 export function exportCleanedWorkbook(
   workbook: XLSX.WorkBook | null,
   sheetNames: string[],
   currentSheet: string,
   cleanedData: DataRow[],
-  fileName: string
+  fileName: string,
+  validationReport?: ValidationReport | null
 ) {
   const newWb = XLSX.utils.book_new();
   if (workbook && sheetNames.length > 0) {
@@ -56,6 +123,10 @@ export function exportCleanedWorkbook(
   } else {
     const ws = XLSX.utils.json_to_sheet(cleanedData);
     XLSX.utils.book_append_sheet(newWb, ws, (currentSheet || 'Data').slice(0, 31));
+  }
+  if (validationReport) {
+    const auditWs = buildValidationAuditSheet(validationReport);
+    XLSX.utils.book_append_sheet(newWb, auditWs, 'Έλεγχος_Λαθών');
   }
   XLSX.writeFile(newWb, `Cleaned_${baseFileName(fileName)}.xlsx`);
 }

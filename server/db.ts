@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { Pool } from 'pg';
 import {
   ActivityLogEntry,
+  InvoiceDetails,
   PaymentProvider,
   PaymentRecord,
   PaymentSettings,
@@ -146,9 +147,12 @@ class HybridDatabase {
         provider_ref TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending',
         note TEXT NOT NULL DEFAULT '',
+        invoice_details TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE payments ADD COLUMN IF NOT EXISTS invoice_details TEXT;
 
       CREATE TABLE IF NOT EXISTS activity_logs (
         id TEXT PRIMARY KEY,
@@ -271,6 +275,14 @@ class HybridDatabase {
   }
 
   private mapPgPayment(row: Record<string, unknown>): PaymentRecord {
+    let invoiceDetails: InvoiceDetails | undefined;
+    if (row.invoice_details && typeof row.invoice_details === 'string') {
+      try {
+        invoiceDetails = JSON.parse(row.invoice_details) as InvoiceDetails;
+      } catch {
+        invoiceDetails = undefined;
+      }
+    }
     return {
       id: String(row.id),
       userId: String(row.user_id),
@@ -285,9 +297,35 @@ class HybridDatabase {
       providerRef: String(row.provider_ref),
       status: row.status as PaymentRecord['status'],
       note: String(row.note || ''),
+      invoiceDetails,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
+  }
+
+  public async ensureActiveSubscriptionState(user: StoredUser): Promise<StoredUser> {
+    if (
+      user.role !== 'admin' &&
+      user.plan === 'pro_monthly' &&
+      user.subscriptionStatus === 'active' &&
+      user.subscriptionExpiresAt
+    ) {
+      const expiresMs = Date.parse(user.subscriptionExpiresAt);
+      if (Number.isFinite(expiresMs) && Date.now() > expiresMs) {
+        const updated = await this.updateUser(user.id, {
+          subscriptionStatus: 'inactive',
+          credits: 0,
+        });
+        await this.addLog(
+          user.id,
+          user.email,
+          'subscription_expired',
+          'Η μηνιαία συνδρομή Pro Monthly έληξε.'
+        );
+        return updated || user;
+      }
+    }
+    return user;
   }
 
   public async findUserByEmail(email: string): Promise<StoredUser | null> {
@@ -441,8 +479,8 @@ class HybridDatabase {
     if (this.pool) {
       await this.pool.query(
         `INSERT INTO payments
-         (id, user_id, user_email, user_name, plan_id, plan_name, amount_eur, currency, billing_type, provider, provider_ref, status, note, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+         (id, user_id, user_email, user_name, plan_id, plan_name, amount_eur, currency, billing_type, provider, provider_ref, status, note, invoice_details, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
           payment.id,
           payment.userId,
@@ -457,6 +495,7 @@ class HybridDatabase {
           payment.providerRef,
           payment.status,
           payment.note,
+          payment.invoiceDetails ? JSON.stringify(payment.invoiceDetails) : null,
           payment.createdAt,
           payment.updatedAt,
         ]

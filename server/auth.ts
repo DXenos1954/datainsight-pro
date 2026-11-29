@@ -113,7 +113,7 @@ export async function getRequestUser(req: Request): Promise<StoredUser | null> {
   if (!payload) return null;
   const user = await db.findUserById(payload.uid);
   if (!user || !user.isActive) return null;
-  return user;
+  return db.ensureActiveSubscriptionState(user);
 }
 
 export async function requireAuth(

@@ -9,14 +9,33 @@ import {
   setSessionCookie,
 } from './auth';
 import { db, hashPassword, sanitizeUser, verifyPassword } from './db';
+import { createRateLimiter } from './security';
 import { isValidPlanId, PAID_PLAN_LIST, PLANS } from './plans';
 import {
+  InvoiceDetails,
   PaymentRecord,
   PaymentSettings,
   PlanId,
   SubscriptionStatus,
   UserRole,
 } from '../src/types';
+
+function sanitizeInvoiceDetails(raw: unknown): InvoiceDetails | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const clean = (v: unknown, max = 140) =>
+    typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+  const details: InvoiceDetails = {
+    companyName: clean(obj.companyName, 140),
+    vatNumber: clean(obj.vatNumber, 30),
+    taxOffice: clean(obj.taxOffice, 80),
+    address: clean(obj.address, 180),
+  };
+  if (!details.companyName && !details.vatNumber && !details.taxOffice && !details.address) {
+    return undefined;
+  }
+  return details;
+}
 
 function isStripeConfigured(): boolean {
   const key = (process.env.STRIPE_SECRET_KEY || '').trim();
@@ -253,6 +272,22 @@ export function registerStripeWebhookRoute(app: Express): void {
 }
 
 export function registerPlatformRoutes(app: Express, modelName: string): void {
+  const loginLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    message: 'Πολλές αποτυχημένες προσπάθειες σύνδεσης. Δοκιμάστε ξανά σε 15 λεπτά.',
+  });
+  const registerLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Πολλές προσπάθειες εγγραφής από αυτή τη διεύθυνση. Δοκιμάστε ξανά σε λίγο.',
+  });
+  const passwordLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Πολλές προσπάθειες αλλαγής κωδικού. Δοκιμάστε ξανά αργότερα.',
+  });
+
   // ---------------- AUTH ROUTES ----------------
   app.get('/api/auth/me', async (req: Request, res: Response) => {
     try {
@@ -274,13 +309,19 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     }
   });
 
-  app.post('/api/auth/register', async (req: Request, res: Response) => {
+  app.post('/api/auth/register', registerLimiter, async (req: Request, res: Response) => {
     try {
-      const { name, email, password } = req.body ?? {};
+      const { name, email, password, acceptedTerms } = req.body ?? {};
       const cleanName = typeof name === 'string' ? name.trim() : '';
       const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
       const cleanPassword = typeof password === 'string' ? password : '';
 
+      if (acceptedTerms === false) {
+        res.status(400).json({
+          error: 'Πρέπει να αποδεχτείτε τους Όρους Χρήσης και την Πολιτική Απορρήτου (GDPR).',
+        });
+        return;
+      }
       if (cleanName.length < 2) {
         res.status(400).json({ error: 'Παρακαλώ εισάγετε το ονοματεπώνυμό σας (τουλάχιστον 2 χαρακτήρες).' });
         return;
@@ -325,7 +366,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     }
   });
 
-  app.post('/api/auth/login', async (req: Request, res: Response) => {
+  app.post('/api/auth/login', loginLimiter, async (req: Request, res: Response) => {
     try {
       const { email, password } = req.body ?? {};
       const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -363,6 +404,38 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     clearSessionCookie(res);
     res.json({ ok: true });
   });
+
+  app.post(
+    '/api/auth/change-password',
+    passwordLimiter,
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const { currentPassword, newPassword } = req.body ?? {};
+        if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+          res.status(400).json({ error: 'Συμπληρώστε τον τρέχοντα και τον νέο κωδικό.' });
+          return;
+        }
+        if (newPassword.length < 6) {
+          res.status(400).json({
+            error: 'Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.',
+          });
+          return;
+        }
+        const user = req.user!;
+        if (!verifyPassword(currentPassword, user.passwordHash)) {
+          res.status(401).json({ error: 'Ο τρέχων κωδικός πρόσβασης δεν είναι σωστός.' });
+          return;
+        }
+        await db.updateUser(user.id, { passwordHash: hashPassword(newPassword) });
+        await db.addLog(user.id, user.email, 'change_password', 'Επιτυχής αλλαγή κωδικού πρόσβασης');
+        res.json({ ok: true, message: 'Ο κωδικός πρόσβασης ενημερώθηκε επιτυχώς.' });
+      } catch (err) {
+        console.error('Error in /api/auth/change-password:', err);
+        res.status(500).json({ error: 'Αποτυχία αλλαγής κωδικού.' });
+      }
+    }
+  );
 
   // ---------------- BILLING / PAYMENTS ROUTES ----------------
   app.get('/api/billing/plans', async (_req: Request, res: Response) => {
@@ -440,7 +513,8 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
   app.post('/api/billing/checkout', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
-      const { planId, method, referenceNote } = req.body ?? {};
+      const { planId, method, referenceNote, invoiceDetails } = req.body ?? {};
+      const cleanInvoice = sanitizeInvoiceDetails(invoiceDetails);
       if (!isValidPlanId(planId) || planId === 'free') {
         res.status(400).json({ error: 'Επιλέξτε ένα έγκυρο πακέτο πληρωμής.' });
         return;
@@ -493,6 +567,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           providerRef: order.orderCode,
           status: 'pending',
           note: 'Viva.com Smart Checkout (Κάρτα / Αυτόματο IRIS)',
+          invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
         };
@@ -540,6 +615,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           providerRef: session.id,
           status: 'pending',
           note: 'Stripe Checkout σε εξέλιξη',
+          invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
         };
@@ -580,6 +656,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           providerRef: shortCode,
           status: 'pending',
           note: cleanNote,
+          invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
         };
@@ -626,6 +703,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           providerRef: shortCode,
           status: 'pending',
           note: cleanNote,
+          invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
         };
@@ -667,6 +745,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
         providerRef: `DEMO-${shortCode}`,
         status: 'paid',
         note: 'Δοκιμαστική άμεση ενεργοποίηση (Sandbox)',
+        invoiceDetails: cleanInvoice,
         createdAt: now,
         updatedAt: now,
       };
@@ -888,6 +967,39 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
       res.status(500).json({ error: 'Αποτυχία διαγραφής χρήστη.' });
     }
   });
+
+  app.post(
+    '/api/admin/users/:id/reset-password',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const targetId = req.params.id;
+        const { newPassword } = req.body ?? {};
+        if (typeof newPassword !== 'string' || newPassword.length < 6) {
+          res.status(400).json({
+            error: 'Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.',
+          });
+          return;
+        }
+        const target = await db.findUserById(targetId);
+        if (!target) {
+          res.status(404).json({ error: 'Ο χρήστης δεν βρέθηκε.' });
+          return;
+        }
+        await db.updateUser(targetId, { passwordHash: hashPassword(newPassword) });
+        await db.addLog(
+          req.user!.id,
+          req.user!.email,
+          'admin_action',
+          `Επαναφορά κωδικού πρόσβασης για τον χρήστη ${target.email}`
+        );
+        res.json({ ok: true, message: `Ο κωδικός του χρήστη ${target.email} ενημερώθηκε.` });
+      } catch (err) {
+        console.error('Error in POST /api/admin/users/:id/reset-password:', err);
+        res.status(500).json({ error: 'Αποτυχία επαναφοράς κωδικού.' });
+      }
+    }
+  );
 
   app.get('/api/admin/payments', requireAdmin, async (_req: AuthedRequest, res: Response) => {
     try {

@@ -191,6 +191,13 @@ export interface PaymentSettings {
   paymentInstructions: string;
 }
 
+export interface InvoiceDetails {
+  companyName?: string;
+  vatNumber?: string;
+  taxOffice?: string;
+  address?: string;
+}
+
 export interface PaymentRecord {
   id: string;
   userId: string;
@@ -205,6 +212,7 @@ export interface PaymentRecord {
   providerRef: string;
   status: 'pending' | 'paid' | 'rejected' | 'refunded';
   note: string;
+  invoiceDetails?: InvoiceDetails;
   createdAt: string;
   updatedAt: string;
 }
