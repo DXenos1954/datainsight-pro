@@ -5,7 +5,10 @@ import {
   BarChart3,
   CheckCircle2,
   CreditCard,
+  FileDown,
   FileSpreadsheet,
+  FolderClock,
+  GitCompare,
   Loader2,
   LogOut,
   Presentation,
@@ -39,6 +42,7 @@ import {
   exportCleanedCSV,
   exportCleanedWorkbook,
   exportPresentationPPTX,
+  exportReportElementToPDF,
   exportStatsToExcel,
   exportSummaryToWord,
   exportValidationReportExcel,
@@ -48,11 +52,13 @@ import { StatsView } from './components/StatsView';
 import { ChartsView } from './components/ChartsView';
 import { AIInsightsView } from './components/AIInsightsView';
 import { PresentationView } from './components/PresentationView';
+import { DataDiffView } from './components/DataDiffView';
 import { ChartRenderer } from './components/ChartRenderer';
 import { AuthView } from './components/AuthView';
 import { BillingModal } from './components/BillingModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AccountModal } from './components/AccountModal';
+import { SavedAnalysesModal } from './components/SavedAnalysesModal';
 import { LegalModal, LegalTab } from './components/LegalModal';
 import { cn } from './lib/utils';
 
@@ -67,6 +73,7 @@ const DEFAULT_CLEANING_OPTIONS: CleaningOptions = {
 interface WorksheetMeta {
   ws: XLSX.WorkSheet;
   headerRowIndex: number;
+  colStartOffset: number;
   headers: string[];
 }
 
@@ -80,9 +87,11 @@ export default function App() {
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null);
   const [showBillingModal, setShowBillingModal] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [showSavedModal, setShowSavedModal] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
+  const [isExportingPDF, setIsExportingPDF] = useState(false);
 
   // Workbook State
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
@@ -90,7 +99,31 @@ export default function App() {
   const [currentSheet, setCurrentSheet] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [sheetMeta, setSheetMeta] = useState<WorksheetMeta | null>(null);
-  const [cellOverrides, setCellOverrides] = useState<Record<string, string>>({});
+  const [overrideHistory, setOverrideHistory] = useState<Record<string, string>[]>([{}]);
+  const [historyIndex, setHistoryIndex] = useState<number>(0);
+  const [rejectedIssueIds, setRejectedIssueIds] = useState<Set<string>>(new Set());
+
+  const cellOverrides = overrideHistory[historyIndex] || {};
+
+  const pushCellOverride = (rowIndex: number, column: string, nextValue: string) => {
+    const nextMap = { ...cellOverrides, [`${rowIndex}::${column}`]: nextValue };
+    setOverrideHistory((prev) => [...prev.slice(0, historyIndex + 1), nextMap]);
+    setHistoryIndex((idx) => idx + 1);
+  };
+
+  const resetCellOverrides = () => {
+    setOverrideHistory([{}]);
+    setHistoryIndex(0);
+  };
+
+  const toggleIssueReject = (issueId: string) => {
+    setRejectedIssueIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(issueId)) next.delete(issueId);
+      else next.add(issueId);
+      return next;
+    });
+  };
 
   const [cleaningOptions, setCleaningOptions] = useState<CleaningOptions>(
     DEFAULT_CLEANING_OPTIONS
@@ -111,6 +144,7 @@ export default function App() {
   const [askError, setAskError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const printReportRef = useRef<HTMLDivElement>(null);
   const analysisAbortRef = useRef<AbortController | null>(null);
 
   const fetchSession = useCallback(async () => {
@@ -152,18 +186,20 @@ export default function App() {
     setShowBillingModal(false);
   };
 
-  // Step 1: Mathematical formula validation & error auto-correction (reactive to autoFixErrors toggle)
+  // Step 1: Mathematical formula validation & error auto-correction (reactive to autoFixErrors & per-issue rejections)
   const validationResult = useMemo(() => {
     if (!sheetMeta) return null;
     return validateAndRepairWorksheet(
       sheetMeta.ws,
       sheetMeta.headerRowIndex,
       sheetMeta.headers,
-      cleaningOptions.autoFixErrors
+      cleaningOptions.autoFixErrors,
+      sheetMeta.colStartOffset,
+      rejectedIssueIds
     );
-  }, [sheetMeta, cleaningOptions.autoFixErrors]);
+  }, [sheetMeta, cleaningOptions.autoFixErrors, rejectedIssueIds]);
 
-  // Step 2: Clean dataset reactively from mathematically validated rows + manual inline cell edits
+  // Step 2: Clean dataset reactively from mathematically validated rows + manual inline cell edits (preserving removed row counts!)
   const cleanedResult = useMemo(() => {
     if (!sheetMeta || !validationResult) return null;
     const baseClean = cleanDataset(
@@ -196,11 +232,20 @@ export default function App() {
       return copy;
     });
 
-    return cleanDataset(overriddenRaw, overriddenDisplay, sheetMeta.headers, {
+    const recomputed = cleanDataset(overriddenRaw, overriddenDisplay, sheetMeta.headers, {
       ...cleaningOptions,
       removeSummaryRows: false,
       removeDuplicates: false,
     });
+    return {
+      ...recomputed,
+      log: Array.from(new Set([...baseClean.log, ...recomputed.log])).slice(0, 30),
+      stats: {
+        ...recomputed.stats,
+        removedSummaryRows: baseClean.stats.removedSummaryRows,
+        removedDuplicateRows: baseClean.stats.removedDuplicateRows,
+      },
+    };
   }, [sheetMeta, validationResult, cleaningOptions, cellOverrides]);
 
   const data = cleanedResult?.cleaned ?? [];
@@ -315,10 +360,13 @@ export default function App() {
   );
 
   const extractSheet = useCallback(
-    (wb: XLSX.WorkBook, sheetName: string, fileLabel: string, opts: CleaningOptions) => {
+    (wb: XLSX.WorkBook, sheetName: string) => {
       const ws = wb.Sheets[sheetName];
       if (!ws) return;
 
+      const ref = ws['!ref'];
+      const range = ref ? XLSX.utils.decode_range(ref) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+      const colStartOffset = range.s.c;
       const rawMatrix = XLSX.utils.sheet_to_json(ws, { header: 1 }) as unknown[][];
 
       if (rawMatrix.length < 2) {
@@ -330,7 +378,7 @@ export default function App() {
       setUploadError(null);
 
       // Smart header row detection: skip leading empty/title rows
-      let headerRowIndex = 0;
+      let localHeaderIdx = 0;
       const nonEmptyCount = (row: unknown[] | undefined) =>
         (row || []).filter((c) => c !== undefined && c !== null && String(c).trim() !== '').length;
 
@@ -338,18 +386,18 @@ export default function App() {
       for (let i = 0; i < scanLimit; i++) {
         const count = nonEmptyCount(rawMatrix[i]);
         if (count >= 2) {
-          headerRowIndex = i;
+          localHeaderIdx = i;
           break;
         }
-        if (count > nonEmptyCount(rawMatrix[headerRowIndex])) {
-          headerRowIndex = i;
+        if (count > nonEmptyCount(rawMatrix[localHeaderIdx])) {
+          localHeaderIdx = i;
         }
       }
 
-      const headerRow = rawMatrix[headerRowIndex] || [];
+      const headerRow = rawMatrix[localHeaderIdx] || [];
       const maxCols = Math.max(
         headerRow.length,
-        ...rawMatrix.slice(headerRowIndex + 1, headerRowIndex + 20).map((r) => (r ? r.length : 0))
+        ...rawMatrix.slice(localHeaderIdx + 1, localHeaderIdx + 20).map((r) => (r ? r.length : 0))
       );
 
       const computedHeaders: string[] = [];
@@ -367,24 +415,25 @@ export default function App() {
         computedHeaders.push(unique);
       }
 
-      setSheetMeta({ ws, headerRowIndex, headers: computedHeaders });
-      setCellOverrides({});
+      // Convert matrix row index to actual Excel sheet row index
+      const sheetHeaderRowIndex = range.s.r + localHeaderIdx;
+
+      setSheetMeta({
+        ws,
+        headerRowIndex: sheetHeaderRowIndex,
+        colStartOffset,
+        headers: computedHeaders,
+      });
+      setOverrideHistory([{}]);
+      setHistoryIndex(0);
+      setRejectedIssueIds(new Set());
       setInsights(null);
       setOrderedCharts([]);
       setChatMessages([]);
+      setAiError(null);
       setAskError(null);
-
-      // Validate formulas & clean immediately to kick off AI analysis
-      const validated = validateAndRepairWorksheet(ws, headerRowIndex, computedHeaders, opts.autoFixErrors);
-      const initialClean = cleanDataset(
-        validated.rawRows,
-        validated.rawDisplayRows,
-        computedHeaders,
-        opts
-      );
-      runAIAnalysis(initialClean.cleaned, computedHeaders, sheetName, fileLabel);
     },
-    [runAIAnalysis]
+    []
   );
 
   const loadFile = useCallback(
@@ -405,7 +454,7 @@ export default function App() {
           setFileName(file.name);
           setActiveTab('data');
           setShowAdminPanel(false);
-          extractSheet(wb, wb.SheetNames[0], file.name, cleaningOptions);
+          extractSheet(wb, wb.SheetNames[0]);
         } catch (err) {
           setUploadError(
             err instanceof Error
@@ -416,7 +465,7 @@ export default function App() {
       };
       reader.readAsArrayBuffer(file);
     },
-    [cleaningOptions, extractSheet]
+    [extractSheet]
   );
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -433,18 +482,13 @@ export default function App() {
     setFileName(sample.fileName);
     setActiveTab('data');
     setShowAdminPanel(false);
-    extractSheet(
-      sample.workbook,
-      sample.workbook.SheetNames[0],
-      sample.fileName,
-      cleaningOptions
-    );
+    extractSheet(sample.workbook, sample.workbook.SheetNames[0]);
   };
 
   const handleSheetChange = (nextSheet: string) => {
     if (!workbook) return;
     setCurrentSheet(nextSheet);
-    extractSheet(workbook, nextSheet, fileName, cleaningOptions);
+    extractSheet(workbook, nextSheet);
   };
 
   const handleResetWorkspace = () => {
@@ -523,9 +567,36 @@ export default function App() {
     { id: 'data', label: 'Δεδομένα & Έλεγχος', icon: <TableIcon className="w-3.5 h-3.5" /> },
     { id: 'stats', label: 'Στατιστική', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { id: 'charts', label: 'Γραφήματα', icon: <BarChart2 className="w-3.5 h-3.5" /> },
+    { id: 'diff', label: 'Σύγκριση', icon: <GitCompare className="w-3.5 h-3.5" /> },
     { id: 'ai', label: 'Ανάλυση AI', icon: <Sparkles className="w-3.5 h-3.5" /> },
     { id: 'presentation', label: 'Παρουσίαση', icon: <Presentation className="w-3.5 h-3.5" /> },
   ];
+
+  const handleSaveCurrentAnalysis = async () => {
+    await fetch('/api/analyses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName,
+        sheetName: currentSheet,
+        rowCount: data.length,
+        columnCount: headers.length,
+        healthScore: validationReport?.healthScore ?? 100,
+        totalAutoFixed: validationReport?.totalAutoFixed ?? 0,
+        summary: insights?.summary || 'Αποθηκευμένος έλεγχος & καθαρισμός δεδομένων.',
+        keyFindings: insights?.keyFindings || [],
+      }),
+    });
+  };
+
+  const handleExportPDF = async () => {
+    setIsExportingPDF(true);
+    try {
+      await exportReportElementToPDF(printReportRef.current, fileName);
+    } finally {
+      setIsExportingPDF(false);
+    }
+  };
 
   const hasData = data.length > 0;
   const planLabels: Record<UserProfile['plan'], string> = {
@@ -577,6 +648,15 @@ export default function App() {
 
           {/* Zone 3: Account, Billing, Admin & Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setShowSavedModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+              title="Αποθηκευμένες Αναλύσεις"
+            >
+              <FolderClock className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Ιστορικό</span>
+            </button>
+
             <button
               onClick={() => setShowBillingModal(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap"
@@ -816,12 +896,38 @@ export default function App() {
                   </div>
                 )}
 
+                {!insights && !isAnalyzingAI && (
+                  <button
+                    onClick={() => {
+                      setActiveTab('ai');
+                      runAIAnalysis(data, headers, currentSheet, fileName);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Ανάλυση AI {currentUser.credits >= 0 ? '(1 μονάδα)' : ''}
+                  </button>
+                )}
+
+                <button
+                  onClick={handleExportPDF}
+                  disabled={isExportingPDF}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  {isExportingPDF ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  Λήψη PDF
+                </button>
+
                 <button
                   onClick={() => window.print()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Εκτύπωση / PDF
+                  Εκτύπωση
                 </button>
               </div>
             </div>
@@ -840,11 +946,15 @@ export default function App() {
                 cleaningStats={cleaningStats}
                 cleaningLog={cleaningLog}
                 validationReport={validationReport}
+                rejectedIssueIds={rejectedIssueIds}
+                onToggleIssueReject={toggleIssueReject}
                 manualEditCount={Object.keys(cellOverrides).length}
-                onEditCell={(rowIndex, column, nextValue) =>
-                  setCellOverrides((prev) => ({ ...prev, [`${rowIndex}::${column}`]: nextValue }))
-                }
-                onResetManualEdits={() => setCellOverrides({})}
+                canUndo={historyIndex > 0}
+                canRedo={historyIndex < overrideHistory.length - 1}
+                onUndo={() => setHistoryIndex((i) => Math.max(0, i - 1))}
+                onRedo={() => setHistoryIndex((i) => Math.min(overrideHistory.length - 1, i + 1))}
+                onEditCell={pushCellOverride}
+                onResetManualEdits={resetCellOverrides}
                 onDownloadValidationReport={() => {
                   if (validationReport) {
                     exportValidationReportExcel(validationReport, fileName, currentSheet);
@@ -886,7 +996,20 @@ export default function App() {
                 isLoadingAI={isAnalyzingAI}
                 aiError={aiError}
                 onRequestAICharts={() => runAIAnalysis(data, headers, currentSheet, fileName)}
-                onExportWord={(images) => exportChartsToWord(orderedCharts, data, fileName, images)}
+                onExportWord={(images) =>
+                  exportChartsToWord(orderedCharts, data, fileName, images, headers, numericColumns)
+                }
+              />
+            )}
+
+            {activeTab === 'diff' && (
+              <DataDiffView
+                baseData={data}
+                baseHeaders={headers}
+                baseFileName={fileName}
+                baseSheetName={currentSheet}
+                workbook={workbook}
+                sheetNames={sheetNames}
               />
             )}
 
@@ -931,7 +1054,9 @@ export default function App() {
                       orderedCharts,
                       data,
                       fileName,
-                      currentSheet
+                      currentSheet,
+                      headers,
+                      numericColumns
                     );
                   }
                 }}
@@ -991,6 +1116,14 @@ export default function App() {
         onOpenBilling={() => setShowBillingModal(true)}
       />
 
+      {/* Saved Analyses Modal */}
+      <SavedAnalysesModal
+        isOpen={showSavedModal}
+        onClose={() => setShowSavedModal(false)}
+        canSaveCurrent={hasData}
+        onSaveCurrent={handleSaveCurrentAnalysis}
+      />
+
       {/* Legal / GDPR Modal */}
       <LegalModal
         isOpen={legalModalTab !== null}
@@ -998,9 +1131,9 @@ export default function App() {
         onClose={() => setLegalModalTab(null)}
       />
 
-      {/* Dedicated Print Report Layout */}
+      {/* Dedicated Print / PDF Report Layout */}
       {hasData && (
-        <div className="hidden print-only p-6 space-y-8 bg-white text-slate-900">
+        <div ref={printReportRef} className="hidden print-only p-6 space-y-8 bg-white text-slate-900">
           <div className="border-b-2 border-slate-900 pb-4 flex items-end justify-between">
             <div>
               <h1 className="text-2xl font-bold">Ολοκληρωμένη Έκθεση Ανάλυσης Δεδομένων</h1>

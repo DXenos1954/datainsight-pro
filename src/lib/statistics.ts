@@ -7,7 +7,48 @@ import {
   FullStats,
 } from '../types';
 
-export const parseNumberSafely = (v: unknown): number => {
+export type NumberLocale = 'eu' | 'us' | 'auto';
+
+export const detectColumnNumberLocale = (values: unknown[]): NumberLocale => {
+  let euEvidence = 0;
+  let usEvidence = 0;
+
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    const trimmed = v.trim().replace(/[€$£%\s]/g, '');
+    if (!trimmed) continue;
+
+    const commaCount = (trimmed.match(/,/g) || []).length;
+    const dotCount = (trimmed.match(/\./g) || []).length;
+
+    if (commaCount > 0 && dotCount > 0) {
+      if (trimmed.lastIndexOf('.') < trimmed.lastIndexOf(',')) euEvidence += 3;
+      else usEvidence += 3;
+    } else if (commaCount === 1 && dotCount === 0) {
+      const [intPart, fracPart] = trimmed.split(',');
+      if (fracPart && fracPart.length !== 3) euEvidence += 2;
+      else if (fracPart && fracPart.length === 3 && intPart.replace(/^[+-]/, '').length <= 3) {
+        usEvidence += 1;
+      }
+    } else if (dotCount === 1 && commaCount === 0) {
+      const [intPart, fracPart] = trimmed.split('.');
+      if (fracPart && fracPart.length !== 3) usEvidence += 2;
+      else if (fracPart && fracPart.length === 3 && intPart.replace(/^[+-]/, '').length <= 3) {
+        euEvidence += 1;
+      }
+    } else if (commaCount > 1 && dotCount === 0) {
+      usEvidence += 3;
+    } else if (dotCount > 1 && commaCount === 0) {
+      euEvidence += 3;
+    }
+  }
+
+  if (euEvidence > usEvidence) return 'eu';
+  if (usEvidence > euEvidence) return 'us';
+  return 'auto';
+};
+
+export const parseNumberSafely = (v: unknown, localeHint: NumberLocale = 'auto'): number => {
   if (v === undefined || v === null) return NaN;
   if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
   if (typeof v === 'boolean') return NaN;
@@ -31,13 +72,27 @@ export const parseNumberSafely = (v: unknown): number => {
         trimmed = trimmed.replace(/,/g, '');
       }
     } else if (commaCount === 1 && dotCount === 0) {
-      // Single comma: check if decimal or thousands
-      const afterComma = trimmed.split(',')[1];
-      if (afterComma && afterComma.length === 3 && trimmed.split(',')[0].replace('-', '').length <= 3) {
-        // Ambiguous like 1,250 vs 1,250 decimal — in Greek locale comma is decimal unless multiple commas
+      const [intPart, afterComma] = trimmed.split(',');
+      const absInt = intPart.replace(/^[+-]/, '');
+      const looksLikeThousands =
+        Boolean(afterComma && afterComma.length === 3 && absInt.length >= 1 && absInt.length <= 3 && absInt !== '0');
+      if (localeHint === 'us' && looksLikeThousands) {
+        trimmed = trimmed.replace(',', '');
+      } else if (localeHint === 'eu') {
         trimmed = trimmed.replace(',', '.');
+      } else if (looksLikeThousands && absInt.length >= 2) {
+        // e.g. "45,000" or "120,500" -> thousands separator
+        trimmed = trimmed.replace(',', '');
       } else {
         trimmed = trimmed.replace(',', '.');
+      }
+    } else if (dotCount === 1 && commaCount === 0) {
+      const [intPart, afterDot] = trimmed.split('.');
+      const absInt = intPart.replace(/^[+-]/, '');
+      const looksLikeThousands =
+        Boolean(afterDot && afterDot.length === 3 && absInt.length >= 1 && absInt.length <= 3 && absInt !== '0');
+      if (localeHint === 'eu' && looksLikeThousands) {
+        trimmed = trimmed.replace('.', '');
       }
     } else if (commaCount > 1 && dotCount === 0) {
       trimmed = trimmed.replace(/,/g, '');
@@ -282,6 +337,12 @@ export const cleanDataset = (
     keptIndices.push(idx);
   });
 
+  // Detect number locale (EU vs US) per column before parsing
+  const colLocales: Record<string, NumberLocale> = {};
+  headersList.forEach((h) => {
+    colLocales[h] = detectColumnNumberLocale(keptIndices.map((idx) => rawRows[idx]?.[h]));
+  });
+
   // Step 2: Parse values & detect column types
   const interimCleaned: DataRow[] = [];
   const interimDisplay: DataRow[] = [];
@@ -306,7 +367,7 @@ export const cleanDataset = (
         }
       } else {
         colNonEmptyCounts[key]++;
-        const parsed = parseNumberSafely(val);
+        const parsed = parseNumberSafely(val, colLocales[key]);
         if (Number.isFinite(parsed)) {
           newRow[key] = typeof val === 'number' ? val : parsed;
           newDispRow[key] =

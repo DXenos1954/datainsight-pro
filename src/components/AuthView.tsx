@@ -19,11 +19,14 @@ interface AuthViewProps {
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -32,6 +35,45 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
+
+    if (mode === 'forgot') {
+      setIsSubmitting(true);
+      try {
+        if (resetStep === 'request') {
+          const res = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email.trim() }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error || 'Αποτυχία αιτήματος.');
+          setInfoMessage(data.message);
+          setResetStep('confirm');
+        } else {
+          if (password.length < 6) {
+            throw new Error('Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.');
+          }
+          const res = await fetch('/api/auth/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email.trim(), code: resetCode.trim(), newPassword: password }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error || 'Αποτυχία επαναφοράς κωδικού.');
+          setInfoMessage(data.message);
+          setMode('login');
+          setResetStep('request');
+          setResetCode('');
+          setPassword('');
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Σφάλμα επικοινωνίας.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
 
     if (mode === 'register') {
       if (!acceptedTerms) {
@@ -242,13 +284,28 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
             </div>
 
             <h2 className="text-lg font-bold text-slate-900">
-              {mode === 'login' ? 'Σύνδεση στον λογαριασμό σας' : 'Δημιουργία λογαριασμού'}
+              {mode === 'login'
+                ? 'Σύνδεση στον λογαριασμό σας'
+                : mode === 'register'
+                  ? 'Δημιουργία λογαριασμού'
+                  : 'Επαναφορά Κωδικού Πρόσβασης'}
             </h2>
             <p className="text-xs text-slate-500 mt-1 mb-6">
               {mode === 'login'
                 ? 'Εισάγετε τα στοιχεία σας για πρόσβαση στο DataInsight Pro.'
-                : 'Ξεκινήστε δωρεάν με 3 αναλύσεις AI και απεριόριστο καθαρισμό δεδομένων.'}
+                : mode === 'register'
+                  ? 'Ξεκινήστε δωρεάν με 3 αναλύσεις AI και απεριόριστο καθαρισμό δεδομένων.'
+                  : resetStep === 'request'
+                    ? 'Εισάγετε το email σας για να λάβετε κωδικό επαναφοράς.'
+                    : 'Εισάγετε τον κωδικό επαναφοράς (RST-...) και τον νέο σας κωδικό.'}
             </p>
+
+            {infoMessage && (
+              <div className="mb-5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start gap-2 text-xs text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{infoMessage}</span>
+              </div>
+            )}
 
             {error && (
               <div className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
@@ -294,23 +351,57 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Κωδικός πρόσβασης
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {mode === 'forgot' && resetStep === 'confirm' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Κωδικός επαναφοράς (RST-...)
+                  </label>
                   <input
-                    type="password"
+                    type="text"
                     required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Τουλάχιστον 6 χαρακτήρες"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    placeholder="π.χ. RST-A1B2C3"
+                    className="w-full px-3 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
                   />
                 </div>
-              </div>
+              )}
+
+              {(mode !== 'forgot' || resetStep === 'confirm') && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-slate-700">
+                      {mode === 'forgot' ? 'Νέος κωδικός πρόσβασης' : 'Κωδικός πρόσβασης'}
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot');
+                          setResetStep('request');
+                          setError(null);
+                          setInfoMessage(null);
+                        }}
+                        className="text-[11px] font-medium text-blue-600 hover:underline"
+                      >
+                        Ξεχάσατε τον κωδικό;
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Τουλάχιστον 6 χαρακτήρες"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                    />
+                  </div>
+                </div>
+              )}
 
               {mode === 'register' && (
                 <>
@@ -368,8 +459,28 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
                 className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors flex items-center justify-center gap-2"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                {mode === 'login' ? 'Είσοδος στην Εφαρμογή' : 'Δημιουργία Δωρεάν Λογαριασμού'}
+                {mode === 'login'
+                  ? 'Είσοδος στην Εφαρμογή'
+                  : mode === 'register'
+                    ? 'Δημιουργία Δωρεάν Λογαριασμού'
+                    : resetStep === 'request'
+                      ? 'Αποστολή Κωδικού Επαναφοράς'
+                      : 'Αποθήκευση Νέου Κωδικού'}
               </button>
+
+              {mode === 'forgot' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setResetStep('request');
+                    setError(null);
+                  }}
+                  className="w-full text-center text-xs text-slate-500 hover:text-slate-800 pt-1"
+                >
+                  Επιστροφή στην Είσοδο
+                </button>
+              )}
             </form>
 
             <div className="mt-6 pt-5 border-t border-slate-100 space-y-2 text-[11px] text-slate-500">

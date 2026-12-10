@@ -5,7 +5,7 @@ export interface DataRow {
 export type ChartType = 'bar' | 'line' | 'pie' | 'scatter';
 export type AggregationMode = 'none' | 'sum' | 'avg' | 'count';
 export type MissingValueStrategy = 'omit' | 'mean' | 'median' | 'zero';
-export type WorkspaceTab = 'data' | 'stats' | 'charts' | 'ai' | 'presentation';
+export type WorkspaceTab = 'data' | 'stats' | 'charts' | 'ai' | 'presentation' | 'diff';
 
 export interface CleaningOptions {
   removeSummaryRows: boolean;
@@ -33,6 +33,8 @@ export type ValidationIssueType =
   | 'math_expression'
   | 'format_error'
   | 'summary_mismatch'
+  | 'date_normalized'
+  | 'negative_warning'
   | 'outlier_warning';
 
 export type ValidationSeverity = 'error' | 'warning' | 'fixed';
@@ -226,6 +228,20 @@ export interface ActivityLogEntry {
   createdAt: string;
 }
 
+export interface SavedAnalysis {
+  id: string;
+  userId: string;
+  fileName: string;
+  sheetName: string;
+  rowCount: number;
+  columnCount: number;
+  healthScore: number;
+  totalAutoFixed: number;
+  summary: string;
+  keyFindings: string[];
+  createdAt: string;
+}
+
 export interface AdminOverview {
   totalUsers: number;
   activeUsers: number;
@@ -237,5 +253,8 @@ export interface AdminOverview {
   vivaConfigured: boolean;
   stripeConfigured: boolean;
   geminiConfigured: boolean;
+  emailConfigured: boolean;
   geminiModel: string;
+  usingDefaultAdminPassword: boolean;
+  isProductionLocalDb: boolean;
 }

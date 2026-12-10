@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 import pptxgen from 'pptxgenjs';
+import { jsPDF } from 'jspdf';
+import { toPng } from 'html-to-image';
 import {
   AlignmentType,
   Document,
@@ -103,6 +105,18 @@ export function exportValidationReportExcel(
   XLSX.writeFile(wb, `ValidationReport_${baseFileName(fileName)}_${currentSheet.slice(0, 20)}.xlsx`);
 }
 
+function getUniqueSheetName(existing: string[], base: string): string {
+  const safeBase = base.slice(0, 31);
+  if (!existing.includes(safeBase)) return safeBase;
+  let counter = 2;
+  while (counter < 100) {
+    const candidate = `${base.slice(0, 28)}_${counter}`;
+    if (!existing.includes(candidate)) return candidate;
+    counter++;
+  }
+  return `${base.slice(0, 25)}_${Date.now() % 10000}`;
+}
+
 export function exportCleanedWorkbook(
   workbook: XLSX.WorkBook | null,
   sheetNames: string[],
@@ -112,21 +126,27 @@ export function exportCleanedWorkbook(
   validationReport?: ValidationReport | null
 ) {
   const newWb = XLSX.utils.book_new();
+  const usedNames: string[] = [];
   if (workbook && sheetNames.length > 0) {
     sheetNames.forEach((name) => {
       const ws =
         name === currentSheet
           ? XLSX.utils.json_to_sheet(cleanedData)
           : workbook.Sheets[name];
-      XLSX.utils.book_append_sheet(newWb, ws, name.slice(0, 31));
+      const unique = getUniqueSheetName(usedNames, name);
+      usedNames.push(unique);
+      XLSX.utils.book_append_sheet(newWb, ws, unique);
     });
   } else {
     const ws = XLSX.utils.json_to_sheet(cleanedData);
-    XLSX.utils.book_append_sheet(newWb, ws, (currentSheet || 'Data').slice(0, 31));
+    const unique = getUniqueSheetName(usedNames, currentSheet || 'Data');
+    usedNames.push(unique);
+    XLSX.utils.book_append_sheet(newWb, ws, unique);
   }
   if (validationReport) {
     const auditWs = buildValidationAuditSheet(validationReport);
-    XLSX.utils.book_append_sheet(newWb, auditWs, 'Έλεγχος_Λαθών');
+    const auditName = getUniqueSheetName(usedNames, 'Έλεγχος_Λαθών');
+    XLSX.utils.book_append_sheet(newWb, auditWs, auditName);
   }
   XLSX.writeFile(newWb, `Cleaned_${baseFileName(fileName)}.xlsx`);
 }
@@ -476,7 +496,9 @@ export async function exportChartsToWord(
   charts: ChartSuggestion[],
   data: DataRow[],
   fileName: string,
-  chartImages?: Record<string, string>
+  chartImages?: Record<string, string>,
+  headers: string[] = [],
+  numericColumns: string[] = []
 ) {
   if (charts.length === 0) return;
 
@@ -508,7 +530,13 @@ export async function exportChartsToWord(
   ];
 
   charts.forEach((chart, idx) => {
-    const { rows, xKey, seriesKeys, isColumnOrientation } = prepareChartData(data, chart, 30);
+    const { rows, xKey, seriesKeys, isColumnOrientation } = prepareChartData(
+      data,
+      chart,
+      30,
+      headers,
+      numericColumns
+    );
     const displayXLabel = isColumnOrientation ? 'Στήλη / Μεταβλητή (X)' : xKey;
     const displayYLabel = seriesKeys.join(', ') || chart.yAxis;
 
@@ -635,7 +663,9 @@ export async function exportPresentationPPTX(
   charts: ChartSuggestion[],
   data: DataRow[],
   fileName: string,
-  currentSheet: string
+  currentSheet: string,
+  headers: string[] = [],
+  numericColumns: string[] = []
 ) {
   const pres = new pptxgen();
   pres.layout = 'LAYOUT_16x9';
@@ -736,7 +766,13 @@ export async function exportPresentationPPTX(
     });
 
     if (chartInfo) {
-      const { rows, xKey, seriesKeys } = prepareChartData(data, chartInfo, 25);
+      const { rows, xKey, seriesKeys } = prepareChartData(
+        data,
+        chartInfo,
+        25,
+        headers,
+        numericColumns
+      );
       if (rows.length > 0 && seriesKeys.length > 0) {
         try {
           if (chartInfo.type === 'scatter') {
@@ -820,4 +856,88 @@ export async function exportPresentationPPTX(
   });
 
   await pres.writeFile({ fileName: `Presentation_${baseFileName(fileName)}.pptx` });
+}
+
+export async function exportReportElementToPDF(
+  element: HTMLElement | null,
+  fileName: string
+): Promise<boolean> {
+  if (!element) return false;
+
+  // Temporarily reveal hidden print layout off-screen for clean high-DPI capture with full Greek font support
+  const prevDisplay = element.style.display;
+  const prevPosition = element.style.position;
+  const prevLeft = element.style.left;
+  const prevTop = element.style.top;
+  const prevWidth = element.style.width;
+  const prevZIndex = element.style.zIndex;
+
+  try {
+    element.style.display = 'block';
+    element.style.position = 'fixed';
+    element.style.left = '-9999px';
+    element.style.top = '0';
+    element.style.width = '1024px';
+    element.style.zIndex = '-1';
+
+    await new Promise((r) => setTimeout(r, 150));
+
+    const dataUrl = await toPng(element, {
+      backgroundColor: '#ffffff',
+      pixelRatio: 2,
+      cacheBust: true,
+    });
+
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Image load failed'));
+      img.src = dataUrl;
+    });
+
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    const printableW = pageWidth - margin * 2;
+    const printableH = pageHeight - margin * 2;
+
+    const scaledH = (img.height * printableW) / img.width;
+    let remainingH = scaledH;
+    let yOffset = margin;
+
+    pdf.addImage(dataUrl, 'PNG', margin, yOffset, printableW, scaledH);
+    remainingH -= printableH;
+
+    while (remainingH > 1) {
+      pdf.addPage();
+      yOffset = margin - (scaledH - remainingH);
+      pdf.addImage(dataUrl, 'PNG', margin, yOffset, printableW, scaledH);
+      remainingH -= printableH;
+    }
+
+    pdf.save(`Report_${baseFileName(fileName)}.pdf`);
+    return true;
+  } finally {
+    element.style.display = prevDisplay;
+    element.style.position = prevPosition;
+    element.style.left = prevLeft;
+    element.style.top = prevTop;
+    element.style.width = prevWidth;
+    element.style.zIndex = prevZIndex;
+  }
+}
+
+export function exportDiffReportExcel(
+  rows: Record<string, string | number>[],
+  baseLabel: string,
+  compareLabel: string
+) {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, 'Σύγκριση_Δεδομένων');
+  XLSX.writeFile(
+    wb,
+    `Diff_${baseFileName(baseLabel)}_vs_${baseFileName(compareLabel)}.xlsx`
+  );
 }

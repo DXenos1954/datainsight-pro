@@ -5,6 +5,7 @@ import { parseNumberSafely } from './statistics';
 const EXCEL_ERROR_REGEX = /^#(DIV\/0!|VALUE!|REF!|NAME\?|N\/A|NUM!|NULL!|CALC!|SPILL!|GETTING_DATA)$/i;
 const DATE_LIKE_REGEX = /^\d{1,4}[-/]\d{1,2}([-/]\d{1,4})?(\s+\d{1,2}:\d{2}(:\d{2})?)?$/;
 const SUMMARY_ROW_REGEX = /^(σύνολο|συνολο|γενικό σύνολο|γενικο συνολο|υποσύνολο|υποσυνολο|total|grand total|subtotal|sum|average|μέσος όρος|μεσος ορος)$/i;
+const NON_NEGATIVE_COL_REGEX = /(ποσότητ|ποσοτητ|τιμή|τιμη|ηλικί|ηλικι|παραγγελ|πλήθος|πληθος|τεμάχι|τεμαχι|πελάτ|πελατ|έσοδα|εσοδα|πωλήσ|πωλησ|κόστος|κοστος|quantity|qty|price|age|count|orders|units|revenue|sales|cost)/i;
 
 type EvalValue = number | string | boolean | null;
 
@@ -89,7 +90,7 @@ function tokenizeFormula(expr: string): Token[] {
       continue;
     }
 
-    if ('+-*/^%=<>'.includes(ch)) {
+    if ('+-*/^%=<>&'.includes(ch)) {
       tokens.push({ type: 'op', value: ch });
       i++;
       continue;
@@ -265,13 +266,13 @@ class FormulaEvaluator {
     const consume = () => tokens[pos++];
 
     const parseComparison = (): EvalValue => {
-      let left = parseAdditive();
+      let left = parseConcat();
       while (
         peek().type === 'op' &&
         ['=', '<>', '!=', '<', '>', '<=', '>='].includes(peek().value)
       ) {
         const op = consume().value;
-        const right = parseAdditive();
+        const right = parseConcat();
         const bothNum =
           typeof left === 'number' && typeof right === 'number';
         const lVal = bothNum ? left : String(left ?? '').toLowerCase();
@@ -282,6 +283,16 @@ class FormulaEvaluator {
         else if (op === '>') left = toNum(left) > toNum(right);
         else if (op === '<=') left = toNum(left) <= toNum(right);
         else if (op === '>=') left = toNum(left) >= toNum(right);
+      }
+      return left;
+    };
+
+    const parseConcat = (): EvalValue => {
+      let left = parseAdditive();
+      while (peek().type === 'op' && peek().value === '&') {
+        consume();
+        const right = parseAdditive();
+        left = `${left ?? ''}${right ?? ''}`;
       }
       return left;
     };
@@ -381,14 +392,19 @@ class FormulaEvaluator {
       throw new FormulaError('#VALUE!', `Μη έγκυρη μαθηματική έκφραση`);
     };
 
-    const parseFunctionArgs = (): { flatValues: EvalValue[]; rawArgs: EvalValue[][] } => {
+    const parseFunctionArgs = (): {
+      flatValues: EvalValue[];
+      rawArgs: EvalValue[][];
+      argRanges: ({ minR: number; maxR: number; minC: number; maxC: number } | null)[];
+    } => {
       consume(); // '('
       const flatValues: EvalValue[] = [];
       const rawArgs: EvalValue[][] = [];
+      const argRanges: ({ minR: number; maxR: number; minC: number; maxC: number } | null)[] = [];
 
       if (peek().type === 'rparen') {
         consume();
-        return { flatValues, rawArgs };
+        return { flatValues, rawArgs, argRanges };
       }
 
       while (peek().type !== 'eof') {
@@ -401,6 +417,14 @@ class FormulaEvaluator {
           const startRef = consume().value;
           consume(); // ':'
           const endRef = consume().value;
+          const s = parseCellRef(startRef);
+          const e = parseCellRef(endRef);
+          argRanges.push({
+            minR: Math.min(s.r, e.r),
+            maxR: Math.max(s.r, e.r),
+            minC: Math.min(s.c, e.c),
+            maxC: Math.max(s.c, e.c),
+          });
           const refs = expandRange(startRef, endRef);
           const group: EvalValue[] = [];
           for (const r of refs) {
@@ -410,6 +434,7 @@ class FormulaEvaluator {
           }
           rawArgs.push(group);
         } else {
+          argRanges.push(null);
           const v = parseComparison();
           rawArgs.push([v]);
           flatValues.push(v);
@@ -424,7 +449,7 @@ class FormulaEvaluator {
           throw new FormulaError('#VALUE!', 'Σφάλμα σύνταξης ορισμάτων συνάρτησης');
         }
       }
-      return { flatValues, rawArgs };
+      return { flatValues, rawArgs, argRanges };
     };
 
     const extractNumericValues = (vals: EvalValue[]): number[] => {
@@ -472,7 +497,7 @@ class FormulaEvaluator {
         return failed ? fallbackVal : primaryVal;
       }
 
-      const { flatValues, rawArgs } = parseFunctionArgs();
+      const { flatValues, rawArgs, argRanges } = parseFunctionArgs();
       const nums = extractNumericValues(flatValues);
 
       switch (fnName) {
@@ -612,6 +637,145 @@ class FormulaEvaluator {
           }
           return count;
         }
+        case 'SUMIFS': {
+          const sumRange = rawArgs[0] || [];
+          let total = 0;
+          for (let idx = 0; idx < sumRange.length; idx++) {
+            let allMatch = true;
+            for (let p = 1; p + 1 < rawArgs.length; p += 2) {
+              const critRange = rawArgs[p] || [];
+              const crit = String(rawArgs[p + 1]?.[0] ?? '').trim();
+              if (!matchesCriteria(critRange[idx] ?? null, crit)) {
+                allMatch = false;
+                break;
+              }
+            }
+            if (allMatch) {
+              const n = parseNumberSafely(sumRange[idx]);
+              if (Number.isFinite(n)) total += n;
+            }
+          }
+          return total;
+        }
+        case 'COUNTIFS': {
+          const firstRange = rawArgs[0] || [];
+          let count = 0;
+          for (let idx = 0; idx < firstRange.length; idx++) {
+            let allMatch = true;
+            for (let p = 0; p + 1 < rawArgs.length; p += 2) {
+              const critRange = rawArgs[p] || [];
+              const crit = String(rawArgs[p + 1]?.[0] ?? '').trim();
+              if (!matchesCriteria(critRange[idx] ?? null, crit)) {
+                allMatch = false;
+                break;
+              }
+            }
+            if (allMatch) count++;
+          }
+          return count;
+        }
+        case 'AVERAGEIF': {
+          const rangeVals = rawArgs[0] || [];
+          const crit = String(rawArgs[1]?.[0] ?? '').trim();
+          const avgRange = rawArgs[2] || rangeVals;
+          let sum = 0;
+          let cnt = 0;
+          for (let idx = 0; idx < rangeVals.length; idx++) {
+            if (matchesCriteria(rangeVals[idx], crit)) {
+              const n = parseNumberSafely(avgRange[idx]);
+              if (Number.isFinite(n)) {
+                sum += n;
+                cnt++;
+              }
+            }
+          }
+          if (cnt === 0) throw new FormulaError('#DIV/0!', 'Καμία τιμή δεν ικανοποιεί το κριτήριο AVERAGEIF');
+          return sum / cnt;
+        }
+        case 'VLOOKUP': {
+          const lookupVal = rawArgs[0]?.[0];
+          const tableRange = argRanges[1];
+          const colIndex = Math.floor(toNum(rawArgs[2]?.[0] ?? 1));
+          if (!tableRange || colIndex < 1) {
+            throw new FormulaError('#REF!', 'Μη έγκυρο εύρος ή στήλη στο VLOOKUP');
+          }
+          const tableWidth = tableRange.maxC - tableRange.minC + 1;
+          if (colIndex > tableWidth) {
+            throw new FormulaError('#REF!', 'Ο δείκτης στήλης υπερβαίνει τον πίνακα VLOOKUP');
+          }
+          const targetStr = String(lookupVal ?? '').trim().toLowerCase();
+          for (let rr = tableRange.minR; rr <= tableRange.maxR; rr++) {
+            const keyAddr = XLSX.utils.encode_cell({ r: rr, c: tableRange.minC });
+            const keyVal = this.getCellValue(keyAddr);
+            const matched =
+              typeof lookupVal === 'number' && typeof keyVal === 'number'
+                ? Math.abs(lookupVal - keyVal) < 1e-9
+                : String(keyVal ?? '').trim().toLowerCase() === targetStr;
+            if (matched) {
+              const outAddr = XLSX.utils.encode_cell({
+                r: rr,
+                c: tableRange.minC + colIndex - 1,
+              });
+              return this.getCellValue(outAddr);
+            }
+          }
+          throw new FormulaError('#N/A', `Η τιμή «${lookupVal}» δεν βρέθηκε στο VLOOKUP`);
+        }
+        case 'SUBTOTAL': {
+          const fnCode = Math.floor(toNum(rawArgs[0]?.[0] ?? 9));
+          const subNums = extractNumericValues(rawArgs.slice(1).flat());
+          const code = fnCode > 100 ? fnCode - 100 : fnCode;
+          if (code === 1) {
+            if (subNums.length === 0) throw new FormulaError('#DIV/0!');
+            return subNums.reduce((a, b) => a + b, 0) / subNums.length;
+          }
+          if (code === 2 || code === 3) return subNums.length;
+          if (code === 4) return subNums.length ? Math.max(...subNums) : 0;
+          if (code === 5) return subNums.length ? Math.min(...subNums) : 0;
+          if (code === 6) return subNums.length ? subNums.reduce((a, b) => a * b, 1) : 0;
+          return subNums.reduce((a, b) => a + b, 0);
+        }
+        case 'CONCAT':
+        case 'CONCATENATE':
+          return flatValues.map((v) => String(v ?? '')).join('');
+        case 'LEFT': {
+          const s = String(rawArgs[0]?.[0] ?? '');
+          const n = Math.max(0, Math.floor(toNum(rawArgs[1]?.[0] ?? 1)));
+          return s.slice(0, n);
+        }
+        case 'RIGHT': {
+          const s = String(rawArgs[0]?.[0] ?? '');
+          const n = Math.max(0, Math.floor(toNum(rawArgs[1]?.[0] ?? 1)));
+          return n === 0 ? '' : s.slice(-n);
+        }
+        case 'LEN':
+          return String(rawArgs[0]?.[0] ?? '').length;
+        case 'TRIM':
+          return String(rawArgs[0]?.[0] ?? '').replace(/\s+/g, ' ').trim();
+        case 'UPPER':
+          return String(rawArgs[0]?.[0] ?? '').toUpperCase();
+        case 'LOWER':
+          return String(rawArgs[0]?.[0] ?? '').toLowerCase();
+        case 'TODAY':
+        case 'NOW': {
+          const now = new Date();
+          return `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        }
+        case 'YEAR': {
+          const d = parseDateLoose(String(rawArgs[0]?.[0] ?? ''));
+          if (!d) throw new FormulaError('#VALUE!');
+          return d.y;
+        }
+        case 'MONTH': {
+          const d = parseDateLoose(String(rawArgs[0]?.[0] ?? ''));
+          if (!d) throw new FormulaError('#VALUE!');
+          return d.m;
+        }
+        case 'DAY': {
+          const d = parseDateLoose(String(rawArgs[0]?.[0] ?? ''));
+          if (!d) throw new FormulaError('#VALUE!');
+          return d.d;
+        }
         default:
           throw new FormulaError('#NAME?', `Μη υποστηριζόμενη συνάρτηση ${fnName}()`);
       }
@@ -729,6 +893,31 @@ function formatNumberDisplay(n: number): string {
   return rounded.toLocaleString('el-GR', { maximumFractionDigits: 4 });
 }
 
+function parseDateLoose(raw: string): { d: number; m: number; y: number } | null {
+  const s = raw.trim();
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const da = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) return { d: da, m: mo, y };
+  }
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (m) {
+    const da = Number(m[1]);
+    const mo = Number(m[2]);
+    const y = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) return { d: da, m: mo, y };
+  }
+  return null;
+}
+
+function formatDateGR(d: { d: number; m: number; y: number }): string {
+  return `${String(d.d).padStart(2, '0')}/${String(d.m).padStart(2, '0')}/${d.y}`;
+}
+
 export interface WorksheetValidationResult {
   rawRows: DataRow[];
   rawDisplayRows: DataRow[];
@@ -739,11 +928,15 @@ export function validateAndRepairWorksheet(
   ws: XLSX.WorkSheet,
   headerRowIndex: number,
   headers: string[],
-  autoFix: boolean
+  autoFix: boolean,
+  colStartOffset?: number,
+  rejectedIssueIds?: Set<string>
 ): WorksheetValidationResult {
   const ref = ws['!ref'];
   const range = ref ? XLSX.utils.decode_range(ref) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+  const colOffset = colStartOffset !== undefined ? colStartOffset : range.s.c;
   const evaluator = new FormulaEvaluator(ws, autoFix);
+  const shouldApplyFix = (issueId: string) => autoFix && !(rejectedIssueIds?.has(issueId));
 
   const issues: ValidationIssue[] = [];
   let totalFormulas = 0;
@@ -763,7 +956,7 @@ export function validateAndRepairWorksheet(
   for (let r = headerRowIndex + 1; r <= range.e.r; r++) {
     let hasAnyValue = false;
     for (let c = 0; c < headers.length; c++) {
-      const addr = XLSX.utils.encode_cell({ r, c });
+      const addr = XLSX.utils.encode_cell({ r, c: c + colOffset });
       const cell = ws[addr] as XLSX.CellObject | undefined;
       if (
         cell &&
@@ -782,7 +975,7 @@ export function validateAndRepairWorksheet(
 
     for (let c = 0; c < headers.length; c++) {
       const colName = headers[c];
-      const addr = XLSX.utils.encode_cell({ r, c });
+      const addr = XLSX.utils.encode_cell({ r, c: c + colOffset });
       const cell = ws[addr] as XLSX.CellObject | undefined;
 
       if (!cell) {
@@ -805,25 +998,27 @@ export function validateAndRepairWorksheet(
           // Check if cached value was an Excel error
           if (cell.t === 'e' || (typeof rawVal === 'string' && EXCEL_ERROR_REGEX.test(rawVal.trim()))) {
             fixedExcelErrors++;
+            const issueId = `issue-${addr}-err`;
+            const applyFix = shouldApplyFix(issueId);
             const finalVal =
               typeof computed === 'number'
                 ? Number(computed.toFixed(6))
                 : computed ?? '';
             issues.push({
-              id: `issue-${addr}-err`,
+              id: issueId,
               cellRef: addr,
               rowIndex: dataRowIdx + 1,
               column: colName,
               type: 'excel_error',
-              severity: autoFix ? 'fixed' : 'error',
+              severity: applyFix ? 'fixed' : 'error',
               formula: formulaStr,
               originalValue: String(formattedVal || rawVal || '#ERROR'),
               correctedValue: typeof finalVal === 'number' ? formatNumberDisplay(finalVal) : String(finalVal),
               message: `Εντοπίστηκε σφάλμα Excel (${formattedVal || rawVal}) — επανυπολογίστηκε μαθηματικά από τον τύπο ${formulaStr}.`,
-              autoFixed: autoFix,
+              autoFixed: applyFix,
             });
-            rawObj[colName] = autoFix ? finalVal : String(formattedVal || rawVal || '');
-            dispObj[colName] = autoFix
+            rawObj[colName] = applyFix ? finalVal : String(formattedVal || rawVal || '');
+            dispObj[colName] = applyFix
               ? typeof finalVal === 'number'
                 ? formatNumberDisplay(finalVal)
                 : String(finalVal)
@@ -838,14 +1033,16 @@ export function validateAndRepairWorksheet(
             const tol = Math.max(1e-5, Math.abs(computedNum) * 1e-5);
             if (diff > tol) {
               fixedFormulaMismatches++;
+              const issueId = `issue-${addr}-mismatch`;
+              const applyFix = shouldApplyFix(issueId);
               const cleanNum = Number(computedNum.toFixed(6));
               issues.push({
-                id: `issue-${addr}-mismatch`,
+                id: issueId,
                 cellRef: addr,
                 rowIndex: dataRowIdx + 1,
                 column: colName,
                 type: 'formula_mismatch',
-                severity: autoFix ? 'fixed' : 'error',
+                severity: applyFix ? 'fixed' : 'error',
                 formula: formulaStr,
                 originalValue:
                   rawVal !== undefined && rawVal !== null && String(rawVal) !== ''
@@ -853,10 +1050,10 @@ export function validateAndRepairWorksheet(
                     : '(κενό)',
                 correctedValue: formatNumberDisplay(cleanNum),
                 message: `Μαθηματική ασυμφωνία στον τύπο ${formulaStr}: η αποθηκευμένη τιμή (${formattedVal || rawVal || 'κενό'}) διαφέρει από το πραγματικό αποτέλεσμα (${formatNumberDisplay(cleanNum)}).`,
-                autoFixed: autoFix,
+                autoFixed: applyFix,
               });
-              rawObj[colName] = autoFix ? cleanNum : (rawVal as DataRow[string]);
-              dispObj[colName] = autoFix
+              rawObj[colName] = applyFix ? cleanNum : (rawVal as DataRow[string]);
+              dispObj[colName] = applyFix
                 ? formatNumberDisplay(cleanNum)
                 : String(formattedVal ?? rawVal ?? '');
             } else {
@@ -874,14 +1071,16 @@ export function validateAndRepairWorksheet(
           const code = err instanceof FormulaError ? err.code : '#VALUE!';
           const errMsg = err instanceof Error ? err.message : 'Σφάλμα υπολογισμού τύπου';
           fixedExcelErrors++;
+          const issueId = `issue-${addr}-evalerr`;
+          const applyFix = shouldApplyFix(issueId);
           const safeReplacement = code === '#DIV/0!' ? 0 : '';
           issues.push({
-            id: `issue-${addr}-evalerr`,
+            id: issueId,
             cellRef: addr,
             rowIndex: dataRowIdx + 1,
             column: colName,
             type: 'excel_error',
-            severity: autoFix ? 'fixed' : 'error',
+            severity: applyFix ? 'fixed' : 'error',
             formula: formulaStr,
             originalValue: String(formattedVal || rawVal || code),
             correctedValue: safeReplacement === 0 ? '0' : '(κενό)',
@@ -890,10 +1089,10 @@ export function validateAndRepairWorksheet(
                 ? 'Αντικαταστάθηκε με 0 ώστε να μη διαταραχθούν οι υπολογισμοί.'
                 : 'Καθαρίστηκε ως κενό κελί για ασφαλή στατιστική ανάλυση.'
             }`,
-            autoFixed: autoFix,
+            autoFixed: applyFix,
           });
-          rawObj[colName] = autoFix ? safeReplacement : String(formattedVal || rawVal || code);
-          dispObj[colName] = autoFix
+          rawObj[colName] = applyFix ? safeReplacement : String(formattedVal || rawVal || code);
+          dispObj[colName] = applyFix
             ? safeReplacement === 0
               ? '0'
               : ''
@@ -905,28 +1104,30 @@ export function validateAndRepairWorksheet(
       // Case B: Cell has an Excel error token without formula
       if (cell.t === 'e' || (typeof rawVal === 'string' && EXCEL_ERROR_REGEX.test(rawVal.trim()))) {
         fixedExcelErrors++;
+        const issueId = `issue-${addr}-rawerr`;
+        const applyFix = shouldApplyFix(issueId);
         const errCode = String(formattedVal || rawVal || '#ERROR').trim();
         const safeReplacement = errCode.toUpperCase() === '#DIV/0!' ? 0 : '';
         issues.push({
-          id: `issue-${addr}-rawerr`,
+          id: issueId,
           cellRef: addr,
           rowIndex: dataRowIdx + 1,
           column: colName,
           type: 'excel_error',
-          severity: autoFix ? 'fixed' : 'error',
+          severity: applyFix ? 'fixed' : 'error',
           originalValue: errCode,
           correctedValue: safeReplacement === 0 ? '0' : '(κενό)',
           message: `Εντοπίστηκε σφάλμα κελιού Excel (${errCode}). ${
             safeReplacement === 0 ? 'Διορθώθηκε σε 0.' : 'Καθαρίστηκε σε κενή τιμή.'
           }`,
-          autoFixed: autoFix,
+          autoFixed: applyFix,
         });
-        rawObj[colName] = autoFix ? safeReplacement : errCode;
-        dispObj[colName] = autoFix ? (safeReplacement === 0 ? '0' : '') : errCode;
+        rawObj[colName] = applyFix ? safeReplacement : errCode;
+        dispObj[colName] = applyFix ? (safeReplacement === 0 ? '0' : '') : errCode;
         continue;
       }
 
-      // Case C: String containing an inline mathematical expression (e.g. "=10+20*3" or "150+45")
+      // Case C: String containing an inline mathematical expression
       if (typeof rawVal === 'string' && isStandaloneMathExpression(rawVal)) {
         totalFormulas++;
         try {
@@ -934,42 +1135,46 @@ export function validateAndRepairWorksheet(
           const evaluated = evaluator.evaluate(expr);
           if (typeof evaluated === 'number' && Number.isFinite(evaluated)) {
             fixedMathExpressions++;
+            const issueId = `issue-${addr}-math`;
+            const applyFix = shouldApplyFix(issueId);
             const cleanNum = Number(evaluated.toFixed(6));
             issues.push({
-              id: `issue-${addr}-math`,
+              id: issueId,
               cellRef: addr,
               rowIndex: dataRowIdx + 1,
               column: colName,
               type: 'math_expression',
-              severity: autoFix ? 'fixed' : 'error',
+              severity: applyFix ? 'fixed' : 'error',
               formula: rawVal.trim(),
               originalValue: rawVal.trim(),
               correctedValue: formatNumberDisplay(cleanNum),
               message: `Εντοπίστηκε μη υπολογισμένη μαθηματική έκφραση «${rawVal.trim()}» και επικυρώθηκε σε ${formatNumberDisplay(cleanNum)}.`,
-              autoFixed: autoFix,
+              autoFixed: applyFix,
             });
-            rawObj[colName] = autoFix ? cleanNum : rawVal;
-            dispObj[colName] = autoFix ? formatNumberDisplay(cleanNum) : rawVal;
+            rawObj[colName] = applyFix ? cleanNum : rawVal;
+            dispObj[colName] = applyFix ? formatNumberDisplay(cleanNum) : rawVal;
             continue;
           }
         } catch (err) {
           const code = err instanceof FormulaError ? err.code : '#VALUE!';
           fixedExcelErrors++;
+          const issueId = `issue-${addr}-matherr`;
+          const applyFix = shouldApplyFix(issueId);
           issues.push({
-            id: `issue-${addr}-matherr`,
+            id: issueId,
             cellRef: addr,
             rowIndex: dataRowIdx + 1,
             column: colName,
             type: 'excel_error',
-            severity: autoFix ? 'fixed' : 'error',
+            severity: applyFix ? 'fixed' : 'error',
             formula: rawVal.trim(),
             originalValue: rawVal.trim(),
             correctedValue: '(κενό)',
             message: `Άκυρη μαθηματική έκφραση «${rawVal.trim()}» (${code}). Καθαρίστηκε για ασφαλή ανάλυση.`,
-            autoFixed: autoFix,
+            autoFixed: applyFix,
           });
-          rawObj[colName] = autoFix ? '' : rawVal;
-          dispObj[colName] = autoFix ? '' : rawVal;
+          rawObj[colName] = applyFix ? '' : rawVal;
+          dispObj[colName] = applyFix ? '' : rawVal;
           continue;
         }
       }
@@ -993,19 +1198,24 @@ export function validateAndRepairWorksheet(
     rawDisplayRows.push(dispObj);
   }
 
-  // Pass 2: Detect predominantly numeric columns and repair corrupted numeric / typo cells
+  // Pass 2: Detect predominantly numeric & date columns and repair corrupted numeric/date cells
   const numericCols = new Set<string>();
+  const dateCols = new Set<string>();
   for (const h of headers) {
     let numCount = 0;
+    let dateCount = 0;
     let nonEmpty = 0;
     for (const row of rawRows) {
       const v = row[h];
       if (v === '' || v === null || v === undefined) continue;
       nonEmpty++;
       if (Number.isFinite(parseNumberSafely(v))) numCount++;
+      else if (typeof v === 'string' && parseDateLoose(v)) dateCount++;
     }
     if (nonEmpty > 0 && numCount / nonEmpty >= 0.6) {
       numericCols.add(h);
+    } else if (nonEmpty > 0 && dateCount / nonEmpty >= 0.6) {
+      dateCols.add(h);
     }
   }
 
@@ -1016,31 +1226,66 @@ export function validateAndRepairWorksheet(
 
     for (let c = 0; c < headers.length; c++) {
       const colName = headers[c];
+      const addr = XLSX.utils.encode_cell({ r: sheetRow, c: c + colOffset });
+
+      // Normalize inconsistent date formats in date columns to DD/MM/YYYY
+      if (dateCols.has(colName)) {
+        const val = row[colName];
+        if (typeof val === 'string' && val.trim()) {
+          const parsedDate = parseDateLoose(val);
+          if (parsedDate) {
+            const normalized = formatDateGR(parsedDate);
+            if (normalized !== val.trim()) {
+              fixedFormatErrors++;
+              const issueId = `issue-${addr}-date`;
+              const applyFix = shouldApplyFix(issueId);
+              issues.push({
+                id: issueId,
+                cellRef: addr,
+                rowIndex: rowIdx + 1,
+                column: colName,
+                type: 'date_normalized',
+                severity: applyFix ? 'fixed' : 'warning',
+                originalValue: val.trim(),
+                correctedValue: normalized,
+                message: `Κανονικοποίηση μορφής ημερομηνίας «${val.trim()}» → ${normalized}.`,
+                autoFixed: applyFix,
+              });
+              if (applyFix) {
+                row[colName] = normalized;
+                dispRow[colName] = normalized;
+              }
+            }
+          }
+        }
+        continue;
+      }
+
       if (!numericCols.has(colName)) continue;
 
       const val = row[colName];
       if (val === '' || val === null || val === undefined) continue;
       if (Number.isFinite(parseNumberSafely(val))) continue;
 
-      const addr = XLSX.utils.encode_cell({ r: sheetRow, c });
       const strVal = String(val).trim();
 
-      // Check error placeholders like NaN, Infinity, ERROR, N/A, -
       if (/^(nan|infinity|-infinity|err|error|n\/a|null|none|undefined|-|—)$/i.test(strVal)) {
         fixedFormatErrors++;
+        const issueId = `issue-${addr}-placeholder`;
+        const applyFix = shouldApplyFix(issueId);
         issues.push({
-          id: `issue-${addr}-placeholder`,
+          id: issueId,
           cellRef: addr,
           rowIndex: rowIdx + 1,
           column: colName,
           type: 'format_error',
-          severity: autoFix ? 'fixed' : 'error',
+          severity: applyFix ? 'fixed' : 'error',
           originalValue: strVal,
           correctedValue: '(κενό)',
           message: `Μη έγκυρη τιμή «${strVal}» σε αριθμητική στήλη — καθαρίστηκε σε κενό κελί.`,
-          autoFixed: autoFix,
+          autoFixed: applyFix,
         });
-        if (autoFix) {
+        if (applyFix) {
           row[colName] = '';
           dispRow[colName] = '';
         }
@@ -1050,19 +1295,21 @@ export function validateAndRepairWorksheet(
       const repaired = tryRepairCorruptedNumber(strVal);
       if (repaired) {
         fixedFormatErrors++;
+        const issueId = `issue-${addr}-typo`;
+        const applyFix = shouldApplyFix(issueId);
         issues.push({
-          id: `issue-${addr}-typo`,
+          id: issueId,
           cellRef: addr,
           rowIndex: rowIdx + 1,
           column: colName,
           type: 'format_error',
-          severity: autoFix ? 'fixed' : 'error',
+          severity: applyFix ? 'fixed' : 'error',
           originalValue: strVal,
           correctedValue: formatNumberDisplay(repaired.repaired),
           message: `${repaired.reason}: «${strVal}» → ${formatNumberDisplay(repaired.repaired)}.`,
-          autoFixed: autoFix,
+          autoFixed: applyFix,
         });
-        if (autoFix) {
+        if (applyFix) {
           row[colName] = repaired.repaired;
           dispRow[colName] = formatNumberDisplay(repaired.repaired);
         }
@@ -1108,24 +1355,26 @@ export function validateAndRepairWorksheet(
         const tol = Math.max(0.05, Math.abs(expected) * 1e-4);
 
         if (diff > tol) {
-          const addr = XLSX.utils.encode_cell({ r: sheetRow, c });
+          const addr = XLSX.utils.encode_cell({ r: sheetRow, c: c + colOffset });
           const alreadyFlagged = issues.some((it) => it.cellRef === addr);
           if (!alreadyFlagged) {
             summaryRowDiscrepancies++;
+            const issueId = `issue-${addr}-sumcheck`;
+            const applyFix = shouldApplyFix(issueId);
             const cleanExpected = Number(expected.toFixed(4));
             issues.push({
-              id: `issue-${addr}-sumcheck`,
+              id: issueId,
               cellRef: addr,
               rowIndex: sIdx + 1,
               column: colName,
               type: 'summary_mismatch',
-              severity: autoFix ? 'fixed' : 'error',
+              severity: applyFix ? 'fixed' : 'error',
               originalValue: formatNumberDisplay(recorded),
               correctedValue: formatNumberDisplay(cleanExpected),
               message: `Ασυμφωνία στη γραμμή «${label}»: αναγραφόμενη τιμή ${formatNumberDisplay(recorded)} έναντι υπολογισμένου ${isAvgRow ? 'μέσου όρου' : 'αθροίσματος'} ${formatNumberDisplay(cleanExpected)}.`,
-              autoFixed: autoFix,
+              autoFixed: applyFix,
             });
-            if (autoFix) {
+            if (applyFix) {
               rawRows[sIdx][colName] = cleanExpected;
               rawDisplayRows[sIdx][colName] = formatNumberDisplay(cleanExpected);
             }
@@ -1135,15 +1384,34 @@ export function validateAndRepairWorksheet(
     }
   }
 
-  // Pass 4: Extreme statistical outlier warnings (IQR 3x rule, warnings only - never auto-deleted)
+  // Pass 4: Extreme statistical outliers (3x IQR) + unexpected negative values in non-negative columns
   for (let c = 0; c < headers.length; c++) {
     const colName = headers[c];
     if (!numericCols.has(colName)) continue;
 
+    const checkNonNegative = NON_NEGATIVE_COL_REGEX.test(colName);
     const entries: { rowIdx: number; value: number }[] = [];
     for (const idx of nonSummaryIndices) {
       const n = parseNumberSafely(rawRows[idx][colName]);
-      if (Number.isFinite(n)) entries.push({ rowIdx: idx, value: n });
+      if (Number.isFinite(n)) {
+        entries.push({ rowIdx: idx, value: n });
+        if (checkNonNegative && n < 0) {
+          const addr = XLSX.utils.encode_cell({ r: rowSheetIndices[idx], c: c + colOffset });
+          outlierWarnings++;
+          issues.push({
+            id: `issue-${addr}-neg`,
+            cellRef: addr,
+            rowIndex: idx + 1,
+            column: colName,
+            type: 'negative_warning',
+            severity: 'warning',
+            originalValue: formatNumberDisplay(n),
+            correctedValue: formatNumberDisplay(n),
+            message: `Αρνητική τιμή (${formatNumberDisplay(n)}) σε στήλη που συνήθως δέχεται μη-αρνητικά μεγέθη («${colName}»).`,
+            autoFixed: false,
+          });
+        }
+      }
     }
     if (entries.length < 6) continue;
 
@@ -1158,7 +1426,7 @@ export function validateAndRepairWorksheet(
 
     for (const entry of entries) {
       if (entry.value < lowerFence || entry.value > upperFence) {
-        const addr = XLSX.utils.encode_cell({ r: rowSheetIndices[entry.rowIdx], c });
+        const addr = XLSX.utils.encode_cell({ r: rowSheetIndices[entry.rowIdx], c: c + colOffset });
         outlierWarnings++;
         issues.push({
           id: `issue-${addr}-outlier`,

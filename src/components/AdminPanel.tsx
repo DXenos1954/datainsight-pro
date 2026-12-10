@@ -353,6 +353,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* TAB 1: OVERVIEW */}
           {tab === 'overview' && overview && (
             <div className="space-y-6">
+              {(overview.usingDefaultAdminPassword || overview.isProductionLocalDb) && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5 text-xs text-amber-900">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    Σημαντικές Ειδοποιήσεις Ασφάλειας &amp; Παραγωγής
+                  </p>
+                  {overview.usingDefaultAdminPassword && (
+                    <p>
+                      • Χρησιμοποιείται ακόμα ο προεπιλεγμένος κωδικός διαχειριστή (<code>Admin1234!</code>). Αλλάξτε τον άμεσα από το <strong>Προφίλ → Αλλαγή Κωδικού</strong> ή ορίστε <code>ADMIN_PASSWORD</code> στο Render Environment.
+                    </p>
+                  )}
+                  {overview.isProductionLocalDb && (
+                    <p>
+                      • Η εφαρμογή τρέχει σε production με τοπικό αρχείο JSON — τα δεδομένα χρηστών/πληρωμών θα μηδενίζονται σε κάθε redeploy μέχρι να ορίσετε <code>DATABASE_URL</code> (PostgreSQL).
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                 {[
                   { label: 'Σύνολο Χρηστών', value: overview.totalUsers, tone: 'text-slate-900' },
@@ -386,7 +405,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <h2 className="text-sm font-semibold text-slate-900 mb-4">
                   Κατάσταση Υποδομής &amp; Πυλών Πληρωμής
                 </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 text-xs">
                   <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
                     <p className="text-slate-500">Βάση Δεδομένων</p>
                     <p className="font-semibold text-slate-900 mt-1">
@@ -402,22 +421,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
 
                   <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
-                    <p className="text-slate-500">Viva.com (Κάρτα &amp; Αυτόματο IRIS)</p>
+                    <p className="text-slate-500">Viva.com (Κάρτα &amp; IRIS)</p>
                     <p
                       className={cn(
                         'font-semibold mt-1',
                         overview.vivaConfigured ? 'text-emerald-700' : 'text-amber-700'
                       )}
                     >
-                      {overview.vivaConfigured ? 'Ενεργό' : 'Μη ρυθμισμένο'}
+                      {overview.vivaConfigured ? 'Ενεργό (Verified)' : 'Μη ρυθμισμένο'}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Απαιτεί VIVA_CLIENT_ID, VIVA_CLIENT_SECRET &amp; VIVA_SOURCE_CODE.
+                      Server-to-server επιβεβαίωση συναλλαγών.
                     </p>
                   </div>
 
                   <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
-                    <p className="text-slate-500">Stripe (Κάρτες &amp; Συνδρομές)</p>
+                    <p className="text-slate-500">Stripe (Κάρτες)</p>
                     <p
                       className={cn(
                         'font-semibold mt-1',
@@ -427,7 +446,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       {overview.stripeConfigured ? 'Ενεργό' : 'Μη ρυθμισμένο'}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Απαιτεί STRIPE_SECRET_KEY &amp; STRIPE_WEBHOOK_SECRET.
+                      Απαιτεί STRIPE_SECRET_KEY.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
+                    <p className="text-slate-500">Email Ειδοποιήσεις</p>
+                    <p
+                      className={cn(
+                        'font-semibold mt-1',
+                        overview.emailConfigured ? 'text-emerald-700' : 'text-amber-700'
+                      )}
+                    >
+                      {overview.emailConfigured ? 'Ενεργό (Resend)' : 'Μη ρυθμισμένο'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Προσθέστε RESEND_API_KEY για αυτόματα emails.
                     </p>
                   </div>
 
@@ -444,7 +478,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         : 'Λείπει το GEMINI_API_KEY'}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Πακέτα: Starter €20 · Pro €35 · Ultimate €50 · Monthly €60
+                      Starter €20 · Pro €35 · Ultimate €50 · Monthly €60
                     </p>
                   </div>
                 </div>

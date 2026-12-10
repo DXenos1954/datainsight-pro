@@ -11,11 +11,14 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  Filter,
   Pencil,
+  Redo2,
   RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Undo2,
   Wrench,
 } from 'lucide-react';
 import {
@@ -40,7 +43,13 @@ interface DataViewProps {
   cleaningStats: CleaningStats | null;
   cleaningLog: string[];
   validationReport: ValidationReport | null;
+  rejectedIssueIds: Set<string>;
+  onToggleIssueReject: (issueId: string) => void;
   manualEditCount: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   onEditCell: (rowIndex: number, column: string, nextValue: string) => void;
   onResetManualEdits: () => void;
   onDownloadValidationReport: () => void;
@@ -54,6 +63,8 @@ const ISSUE_TYPE_LABELS: Record<ValidationIssueType, string> = {
   math_expression: 'Μαθηματική Έκφραση',
   format_error: 'Σφάλμα Μορφής',
   summary_mismatch: 'Ασυμφωνία Συνόλου',
+  date_normalized: 'Ημερομηνία',
+  negative_warning: 'Αρνητική Τιμή',
   outlier_warning: 'Ακραία Τιμή',
 };
 
@@ -67,7 +78,13 @@ export const DataView: React.FC<DataViewProps> = ({
   cleaningStats,
   cleaningLog,
   validationReport,
+  rejectedIssueIds,
+  onToggleIssueReject,
   manualEditCount,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   onEditCell,
   onResetManualEdits,
   onDownloadValidationReport,
@@ -75,6 +92,8 @@ export const DataView: React.FC<DataViewProps> = ({
   onDownloadCSV,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showColumnFilters, setShowColumnFilters] = useState(false);
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   const [sortConfig, setSortConfig] = useState<{ column: string; direction: 'asc' | 'desc' } | null>(
     null
   );
@@ -104,6 +123,14 @@ export const DataView: React.FC<DataViewProps> = ({
     });
   };
 
+  const activeColumnFilterEntries = useMemo(
+    () =>
+      (Object.entries(columnFilters) as [string, string][]).filter(
+        ([, v]) => typeof v === 'string' && v.trim() !== ''
+      ),
+    [columnFilters]
+  );
+
   const indexedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = displayData.map((dispRow, idx) => ({
@@ -112,11 +139,18 @@ export const DataView: React.FC<DataViewProps> = ({
       origIndex: idx,
     }));
 
-    const filtered = q
-      ? list.filter(({ dispRow }) =>
-          headers.some((h) => String(dispRow[h] ?? '').toLowerCase().includes(q))
-        )
-      : list;
+    const filtered = list.filter(({ dispRow }) => {
+      if (q && !headers.some((h) => String(dispRow[h] ?? '').toLowerCase().includes(q))) {
+        return false;
+      }
+      for (const [col, filterVal] of activeColumnFilterEntries) {
+        const cellStr = String(dispRow[col] ?? '').toLowerCase();
+        if (!cellStr.includes(filterVal.trim().toLowerCase())) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     if (!sortConfig) return filtered;
 
@@ -146,7 +180,7 @@ export const DataView: React.FC<DataViewProps> = ({
         ? strA.localeCompare(strB, 'el')
         : strB.localeCompare(strA, 'el');
     });
-  }, [displayData, data, headers, searchQuery, sortConfig, numericSet]);
+  }, [displayData, data, headers, searchQuery, activeColumnFilterEntries, sortConfig, numericSet]);
 
   const visibleRows = previewRows === -1 ? indexedRows : indexedRows.slice(0, previewRows);
 
@@ -554,17 +588,35 @@ export const DataView: React.FC<DataViewProps> = ({
                           </td>
                           <td className="px-4 py-2.5 text-slate-600 max-w-md">{issue.message}</td>
                           <td className="px-4 py-2.5 whitespace-nowrap">
-                            {issue.autoFixed ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Διορθώθηκε
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-medium">
-                                <AlertTriangle className="w-3 h-3" />
-                                {issue.type === 'outlier_warning' ? 'Έλεγχος' : 'Εκκρεμεί'}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {issue.autoFixed ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Διορθώθηκε
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-medium">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  {issue.type === 'outlier_warning' ||
+                                  issue.type === 'negative_warning'
+                                    ? 'Έλεγχος'
+                                    : rejectedIssueIds.has(issue.id)
+                                      ? 'Απορρίφθηκε'
+                                      : 'Εκκρεμεί'}
+                                </span>
+                              )}
+                              {cleaningOptions.autoFixErrors &&
+                                issue.type !== 'outlier_warning' &&
+                                issue.type !== 'negative_warning' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleIssueReject(issue.id)}
+                                    className="text-[11px] font-medium text-blue-600 hover:underline"
+                                  >
+                                    {rejectedIssueIds.has(issue.id) ? 'Εφαρμογή' : 'Απόρριψη'}
+                                  </button>
+                                )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -607,7 +659,55 @@ export const DataView: React.FC<DataViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {(canUndo || canRedo) && (
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title="Αναίρεση αλλαγής (Undo)"
+                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  title="Επανάληψη αλλαγής (Redo)"
+                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 border-l border-slate-200 disabled:opacity-35"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowColumnFilters((prev) => !prev)}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors',
+                showColumnFilters || activeColumnFilterEntries.length > 0
+                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              )}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              Φίλτρα Στηλών
+              {activeColumnFilterEntries.length > 0 && ` (${activeColumnFilterEntries.length})`}
+            </button>
+
+            {activeColumnFilterEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setColumnFilters({})}
+                className="text-xs text-red-600 hover:underline font-medium"
+              >
+                Καθαρισμός
+              </button>
+            )}
+
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -615,7 +715,7 @@ export const DataView: React.FC<DataViewProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Αναζήτηση σε όλες τις στήλες..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-56"
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-52"
               />
             </div>
 
@@ -668,6 +768,24 @@ export const DataView: React.FC<DataViewProps> = ({
                   );
                 })}
               </tr>
+              {showColumnFilters && (
+                <tr className="bg-white border-t border-slate-200">
+                  <th className="px-2 py-1.5 text-[10px] text-slate-400 text-right">Φίλτρο</th>
+                  {headers.map((h) => (
+                    <th key={`flt-${h}`} className="px-2 py-1.5">
+                      <input
+                        type="text"
+                        value={columnFilters[h] || ''}
+                        onChange={(e) =>
+                          setColumnFilters((prev) => ({ ...prev, [h]: e.target.value }))
+                        }
+                        placeholder="Φιλτράρισμα..."
+                        className="w-full min-w-[75px] px-2 py-1 text-[11px] font-normal bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </th>
+                  ))}
+                </tr>
+              )}
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visibleRows.length === 0 ? (

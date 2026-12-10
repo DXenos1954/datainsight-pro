@@ -9,6 +9,13 @@ import {
   setSessionCookie,
 } from './auth';
 import { db, hashPassword, sanitizeUser, verifyPassword } from './db';
+import {
+  isEmailConfigured,
+  sendAdminPendingPaymentEmail,
+  sendPasswordResetEmail,
+  sendPaymentApprovedEmail,
+  sendWelcomeEmail,
+} from './email';
 import { createRateLimiter } from './security';
 import { isValidPlanId, PAID_PLAN_LIST, PLANS } from './plans';
 import {
@@ -141,6 +148,43 @@ async function createVivaCheckoutOrder(params: {
     orderCode,
     checkoutUrl: `${checkoutHost}/web/checkout?ref=${encodeURIComponent(orderCode)}`,
   };
+}
+
+async function verifyVivaTransactionServerSide(transactionId: string): Promise<{
+  verified: boolean;
+  statusId?: string;
+  amount?: number;
+  orderCode?: string;
+  merchantTrns?: string;
+}> {
+  if (!isVivaConfigured() || !transactionId) return { verified: false };
+  try {
+    const token = await getVivaAccessToken();
+    const { apiHost } = getVivaHosts();
+    const res = await fetch(
+      `${apiHost}/checkout/v2/transactions/${encodeURIComponent(transactionId)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (!res.ok) return { verified: false };
+    const tx = (await res.json()) as {
+      statusId?: string;
+      amount?: number;
+      orderCode?: number | string;
+      merchantTrns?: string;
+    };
+    return {
+      verified: tx.statusId === 'F',
+      statusId: tx.statusId,
+      amount: typeof tx.amount === 'number' ? tx.amount : undefined,
+      orderCode: tx.orderCode ? String(tx.orderCode) : undefined,
+      merchantTrns: tx.merchantTrns ? String(tx.merchantTrns) : undefined,
+    };
+  } catch (err) {
+    console.error('[Viva] Server-side transaction verification failed:', err);
+    return { verified: false };
+  }
 }
 
 async function createStripeCheckoutSession(params: {
@@ -358,6 +402,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
       });
 
       await db.addLog(user.id, user.email, 'register', `Νέα εγγραφή χρήστη (${user.name})`);
+      void sendWelcomeEmail(user.email, user.name);
       setSessionCookie(res, user.id);
       res.status(201).json({ user: sanitizeUser(user) });
     } catch (err) {
@@ -437,6 +482,126 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     }
   );
 
+  app.post(
+    '/api/auth/forgot-password',
+    passwordLimiter,
+    async (req: Request, res: Response) => {
+      try {
+        const cleanEmail =
+          typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          res.status(400).json({ error: 'Εισάγετε μια έγκυρη διεύθυνση email.' });
+          return;
+        }
+        const user = await db.findUserByEmail(cleanEmail);
+        if (user && user.isActive) {
+          const code = await db.createPasswordReset(user.id, user.email);
+          await sendPasswordResetEmail(user.email, user.name, code);
+          await db.addLog(user.id, user.email, 'forgot_password', 'Αίτημα επαναφοράς κωδικού');
+        }
+        // Always return generic success message to prevent email enumeration
+        res.json({
+          ok: true,
+          emailConfigured: isEmailConfigured(),
+          message: isEmailConfigured()
+            ? 'Εφόσον υπάρχει λογαριασμός με αυτό το email, έχει αποσταλεί κωδικός επαναφοράς (ισχύει για 60 λεπτά).'
+            : 'Το αίτημα καταχωρήθηκε. Επειδή δεν έχει ρυθμιστεί υπηρεσία email (RESEND_API_KEY), ζητήστε επαναφορά από τον διαχειριστή.',
+        });
+      } catch (err) {
+        console.error('Error in /api/auth/forgot-password:', err);
+        res.status(500).json({ error: 'Αποτυχία αιτήματος επαναφοράς κωδικού.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/auth/reset-password',
+    passwordLimiter,
+    async (req: Request, res: Response) => {
+      try {
+        const { email, code, newPassword } = req.body ?? {};
+        if (
+          typeof email !== 'string' ||
+          typeof code !== 'string' ||
+          typeof newPassword !== 'string'
+        ) {
+          res.status(400).json({ error: 'Συμπληρώστε email, κωδικό επαναφοράς και νέο κωδικό.' });
+          return;
+        }
+        if (newPassword.length < 6) {
+          res.status(400).json({
+            error: 'Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.',
+          });
+          return;
+        }
+        const userId = await db.consumePasswordReset(email, code);
+        if (!userId) {
+          res.status(400).json({
+            error: 'Ο κωδικός επαναφοράς δεν είναι έγκυρος ή έχει λήξει.',
+          });
+          return;
+        }
+        await db.updateUser(userId, { passwordHash: hashPassword(newPassword) });
+        await db.addLog(userId, email.trim().toLowerCase(), 'reset_password', 'Επιτυχής επαναφορά κωδικού');
+        res.json({ ok: true, message: 'Ο κωδικός πρόσβασης ενημερώθηκε! Μπορείτε να συνδεθείτε.' });
+      } catch (err) {
+        console.error('Error in /api/auth/reset-password:', err);
+        res.status(500).json({ error: 'Αποτυχία επαναφοράς κωδικού.' });
+      }
+    }
+  );
+
+  // ---------------- SAVED ANALYSES ROUTES ----------------
+  app.get('/api/analyses', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const analyses = await db.listSavedAnalyses(req.user!.id);
+      res.json({ analyses });
+    } catch (err) {
+      console.error('Error in GET /api/analyses:', err);
+      res.status(500).json({ error: 'Αποτυχία φόρτωσης αποθηκευμένων αναλύσεων.' });
+    }
+  });
+
+  app.post('/api/analyses', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { fileName, sheetName, rowCount, columnCount, healthScore, totalAutoFixed, summary, keyFindings } =
+        req.body ?? {};
+      const entry = await db.saveAnalysis({
+        id: `anl_${crypto.randomUUID().slice(0, 12)}`,
+        userId: req.user!.id,
+        fileName: String(fileName || 'Dataset').slice(0, 140),
+        sheetName: String(sheetName || 'Sheet1').slice(0, 80),
+        rowCount: Number(rowCount) || 0,
+        columnCount: Number(columnCount) || 0,
+        healthScore: Math.max(0, Math.min(100, Number(healthScore) || 100)),
+        totalAutoFixed: Number(totalAutoFixed) || 0,
+        summary: String(summary || '').slice(0, 4000),
+        keyFindings: Array.isArray(keyFindings)
+          ? keyFindings.slice(0, 10).map((k) => String(k).slice(0, 300))
+          : [],
+        createdAt: new Date().toISOString(),
+      });
+      res.status(201).json({ analysis: entry });
+    } catch (err) {
+      console.error('Error in POST /api/analyses:', err);
+      res.status(500).json({ error: 'Αποτυχία αποθήκευσης ανάλυσης.' });
+    }
+  });
+
+  app.delete('/api/analyses/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const deleted = await db.deleteSavedAnalysis(req.params.id, req.user!.id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Η ανάλυση δεν βρέθηκε.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Error in DELETE /api/analyses/:id:', err);
+      res.status(500).json({ error: 'Αποτυχία διαγραφής ανάλυσης.' });
+    }
+  });
+
   // ---------------- BILLING / PAYMENTS ROUTES ----------------
   app.get('/api/billing/plans', async (_req: Request, res: Response) => {
     const paymentSettings = await db.getPaymentSettings();
@@ -471,6 +636,11 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
   app.post('/api/billing/viva-webhook', async (req: Request, res: Response) => {
     try {
+      if (!isVivaConfigured()) {
+        res.status(400).json({ error: 'Viva.com is not configured' });
+        return;
+      }
+
       const body = req.body as {
         EventTypeId?: number;
         EventData?: {
@@ -483,24 +653,55 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
       // EventTypeId 1796 = Transaction Payment Created (StatusId 'F' = Finished/Paid)
       if (body?.EventTypeId === 1796 && body.EventData?.StatusId === 'F') {
-        const merchantTrns = String(body.EventData.MerchantTrns || '').trim();
-        const orderCode = String(body.EventData.OrderCode || '').trim();
+        const txId = String(body.EventData.TransactionId || '').trim();
+        if (!txId) {
+          res.status(400).json({ error: 'Missing TransactionId' });
+          return;
+        }
+
+        // CRITICAL SECURITY CHECK: Verify transaction directly with Viva.com API
+        const check = await verifyVivaTransactionServerSide(txId);
+        if (!check.verified) {
+          console.warn(`[Viva Webhook] Rejected unverified transaction ${txId}`);
+          res.status(403).json({ error: 'Transaction verification failed' });
+          return;
+        }
+
+        const merchantTrns = check.merchantTrns || String(body.EventData.MerchantTrns || '').trim();
+        const orderCode = check.orderCode || String(body.EventData.OrderCode || '').trim();
         const existing =
           (merchantTrns ? await db.findPaymentById(merchantTrns) : null) ||
           (orderCode ? await db.findPaymentByProviderRef(orderCode) : null);
 
         if (existing && existing.status !== 'paid') {
+          // Verify paid amount matches expected plan price (in EUR or cents depending on Viva response)
+          if (
+            typeof check.amount === 'number' &&
+            check.amount < existing.amountEur - 0.01 &&
+            check.amount < Math.round(existing.amountEur * 100)
+          ) {
+            console.warn(`[Viva Webhook] Amount mismatch for ${existing.id}: got ${check.amount}`);
+            res.status(400).json({ error: 'Amount mismatch' });
+            return;
+          }
+
           await db.updatePaymentStatus(
             existing.id,
             'paid',
-            `Επιβεβαιώθηκε αυτόματα μέσω Viva.com (Tx: ${body.EventData.TransactionId || orderCode})`
+            `Επιβεβαιώθηκε server-to-server μέσω Viva.com (Tx: ${txId})`
           );
           await db.grantPlanToUser(existing.userId, existing.planId);
           await db.addLog(
             existing.userId,
             existing.userEmail,
             'payment',
-            `Αυτόματη πληρωμή Viva.com (${existing.planName} — €${existing.amountEur})`
+            `Επιβεβαιωμένη πληρωμή Viva.com (${existing.planName} — €${existing.amountEur})`
+          );
+          void sendPaymentApprovedEmail(
+            existing.userEmail,
+            existing.userName,
+            existing.planName,
+            existing.amountEur
           );
         }
       }
@@ -667,6 +868,14 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           'payment',
           `Αίτημα πληρωμής IRIS για ${plan.name} (€${plan.priceEur}) — Κωδικός: ${shortCode}`
         );
+        void sendAdminPendingPaymentEmail({
+          userName: user.name,
+          userEmail: user.email,
+          planName: plan.name,
+          amountEur: plan.priceEur,
+          provider: 'iris',
+          refCode: shortCode,
+        });
 
         res.status(201).json({
           payment: record,
@@ -714,6 +923,14 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           'payment',
           `Αίτημα Web Banking για ${plan.name} (€${plan.priceEur}) — Κωδικός: ${shortCode}`
         );
+        void sendAdminPendingPaymentEmail({
+          userName: user.name,
+          userEmail: user.email,
+          planName: plan.name,
+          amountEur: plan.priceEur,
+          provider: 'web_banking',
+          refCode: shortCode,
+        });
 
         res.status(201).json({
           payment: record,
@@ -787,6 +1004,9 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
       const paidUsers = users.filter((u) => u.plan !== 'free' || u.subscriptionStatus === 'active').length;
       const totalAnalyses = logs.filter((l) => l.action === 'analyze').length;
       const rawGeminiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+      const adminUser = users.find((u) => u.role === 'admin');
+      const usingDefaultAdminPassword =
+        Boolean(adminUser && verifyPassword('Admin1234!', adminUser.passwordHash));
 
       res.json({
         totalUsers: users.length,
@@ -799,7 +1019,10 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
         vivaConfigured: isVivaConfigured(),
         stripeConfigured: isStripeConfigured(),
         geminiConfigured: Boolean(rawGeminiKey && rawGeminiKey !== 'MY_GEMINI_API_KEY'),
+        emailConfigured: isEmailConfigured(),
         geminiModel: modelName,
+        usingDefaultAdminPassword,
+        isProductionLocalDb: process.env.NODE_ENV === 'production' && db.getEngine() !== 'postgresql',
       });
     } catch (err) {
       console.error('Error in /api/admin/overview:', err);
@@ -1030,6 +1253,12 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
       if (status === 'paid' && existing.status !== 'paid') {
         await db.grantPlanToUser(existing.userId, existing.planId);
+        void sendPaymentApprovedEmail(
+          existing.userEmail,
+          existing.userName,
+          existing.planName,
+          existing.amountEur
+        );
       }
 
       await db.addLog(

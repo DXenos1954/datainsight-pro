@@ -10,6 +10,7 @@ import {
   PaymentRecord,
   PaymentSettings,
   PlanId,
+  SavedAnalysis,
   SubscriptionStatus,
   UserProfile,
   UserRole,
@@ -25,10 +26,19 @@ export interface StoredUser extends UserProfile {
   passwordHash: string;
 }
 
+export interface PasswordResetRecord {
+  tokenHash: string;
+  userId: string;
+  email: string;
+  expiresAt: string;
+}
+
 interface LocalDbSchema {
   users: StoredUser[];
   payments: PaymentRecord[];
   logs: ActivityLogEntry[];
+  savedAnalyses?: SavedAnalysis[];
+  passwordResets?: PasswordResetRecord[];
   paymentSettings?: PaymentSettings;
 }
 
@@ -168,6 +178,27 @@ class HybridDatabase {
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS saved_analyses (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        sheet_name TEXT NOT NULL,
+        row_count INTEGER NOT NULL DEFAULT 0,
+        column_count INTEGER NOT NULL DEFAULT 0,
+        health_score INTEGER NOT NULL DEFAULT 100,
+        total_auto_fixed INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL DEFAULT '',
+        key_findings TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS password_resets (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -183,6 +214,8 @@ class HybridDatabase {
           users: Array.isArray(parsed.users) ? parsed.users : [],
           payments: Array.isArray(parsed.payments) ? parsed.payments : [],
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+          savedAnalyses: Array.isArray(parsed.savedAnalyses) ? parsed.savedAnalyses : [],
+          passwordResets: Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [],
           paymentSettings: parsed.paymentSettings
             ? { ...getDefaultPaymentSettings(), ...parsed.paymentSettings }
             : getDefaultPaymentSettings(),
@@ -192,6 +225,8 @@ class HybridDatabase {
           users: [],
           payments: [],
           logs: [],
+          savedAnalyses: [],
+          passwordResets: [],
           paymentSettings: getDefaultPaymentSettings(),
         };
         this.saveLocalDb();
@@ -638,6 +673,135 @@ class HybridDatabase {
     this.localCache.paymentSettings = merged;
     this.saveLocalDb();
     return merged;
+  }
+
+  public async saveAnalysis(entry: SavedAnalysis): Promise<SavedAnalysis> {
+    if (this.pool) {
+      await this.pool.query(
+        `INSERT INTO saved_analyses
+         (id, user_id, file_name, sheet_name, row_count, column_count, health_score, total_auto_fixed, summary, key_findings, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          entry.id,
+          entry.userId,
+          entry.fileName,
+          entry.sheetName,
+          entry.rowCount,
+          entry.columnCount,
+          entry.healthScore,
+          entry.totalAutoFixed,
+          entry.summary,
+          JSON.stringify(entry.keyFindings || []),
+          entry.createdAt,
+        ]
+      );
+      return entry;
+    }
+    this.localCache.savedAnalyses = this.localCache.savedAnalyses || [];
+    this.localCache.savedAnalyses.unshift(entry);
+    if (this.localCache.savedAnalyses.length > 300) {
+      this.localCache.savedAnalyses = this.localCache.savedAnalyses.slice(0, 300);
+    }
+    this.saveLocalDb();
+    return entry;
+  }
+
+  public async listSavedAnalyses(userId: string): Promise<SavedAnalysis[]> {
+    if (this.pool) {
+      const res = await this.pool.query(
+        'SELECT * FROM saved_analyses WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50',
+        [userId]
+      );
+      return res.rows.map((r) => {
+        let keyFindings: string[] = [];
+        try {
+          keyFindings = JSON.parse(String(r.key_findings || '[]')) as string[];
+        } catch {
+          keyFindings = [];
+        }
+        return {
+          id: String(r.id),
+          userId: String(r.user_id),
+          fileName: String(r.file_name),
+          sheetName: String(r.sheet_name),
+          rowCount: Number(r.row_count),
+          columnCount: Number(r.column_count),
+          healthScore: Number(r.health_score),
+          totalAutoFixed: Number(r.total_auto_fixed),
+          summary: String(r.summary || ''),
+          keyFindings,
+          createdAt: String(r.created_at),
+        };
+      });
+    }
+    return (this.localCache.savedAnalyses || [])
+      .filter((a) => a.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 50);
+  }
+
+  public async deleteSavedAnalysis(id: string, userId: string): Promise<boolean> {
+    if (this.pool) {
+      const res = await this.pool.query(
+        'DELETE FROM saved_analyses WHERE id = $1 AND user_id = $2',
+        [id, userId]
+      );
+      return (res.rowCount || 0) > 0;
+    }
+    const list = this.localCache.savedAnalyses || [];
+    const before = list.length;
+    this.localCache.savedAnalyses = list.filter((a) => !(a.id === id && a.userId === userId));
+    if (this.localCache.savedAnalyses.length !== before) {
+      this.saveLocalDb();
+      return true;
+    }
+    return false;
+  }
+
+  public async createPasswordReset(userId: string, email: string): Promise<string> {
+    const rawCode = `RST-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const tokenHash = crypto.createHash('sha256').update(rawCode).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+    if (this.pool) {
+      await this.pool.query('DELETE FROM password_resets WHERE user_id = $1', [userId]);
+      await this.pool.query(
+        'INSERT INTO password_resets (token_hash, user_id, email, expires_at) VALUES ($1,$2,$3,$4)',
+        [tokenHash, userId, email.toLowerCase(), expiresAt]
+      );
+      return rawCode;
+    }
+    const existing = (this.localCache.passwordResets || []).filter((r) => r.userId !== userId);
+    existing.push({ tokenHash, userId, email: email.toLowerCase(), expiresAt });
+    this.localCache.passwordResets = existing;
+    this.saveLocalDb();
+    return rawCode;
+  }
+
+  public async consumePasswordReset(email: string, rawCode: string): Promise<string | null> {
+    const cleanEmail = email.trim().toLowerCase();
+    const tokenHash = crypto.createHash('sha256').update(rawCode.trim().toUpperCase()).digest('hex');
+    const now = Date.now();
+
+    if (this.pool) {
+      const res = await this.pool.query(
+        'SELECT * FROM password_resets WHERE token_hash = $1 AND email = $2 LIMIT 1',
+        [tokenHash, cleanEmail]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      await this.pool.query('DELETE FROM password_resets WHERE token_hash = $1', [tokenHash]);
+      if (now > Date.parse(String(row.expires_at))) return null;
+      return String(row.user_id);
+    }
+
+    const list = this.localCache.passwordResets || [];
+    const match = list.find((r) => r.tokenHash === tokenHash && r.email === cleanEmail);
+    if (!match) return null;
+    this.localCache.passwordResets = list.filter((r) => r.tokenHash !== tokenHash);
+    this.saveLocalDb();
+    if (now > Date.parse(match.expiresAt)) return null;
+    return match.userId;
   }
 
   public async listLogs(limit = 100): Promise<ActivityLogEntry[]> {

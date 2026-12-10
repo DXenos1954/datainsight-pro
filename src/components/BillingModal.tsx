@@ -190,11 +190,19 @@ export const BillingModal: React.FC<BillingModalProps> = ({
     }
   };
 
+  const escapeHtml = (value: string | undefined | null): string =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const handlePrintReceipt = (p: PaymentRecord) => {
     const win = window.open('', '_blank', 'width=720,height=680');
     if (!win) return;
     const inv = p.invoiceDetails;
-    const html = `<!doctype html><html lang="el"><head><meta charset="utf-8"><title>Απόδειξη ${p.providerRef}</title>
+    const html = `<!doctype html><html lang="el"><head><meta charset="utf-8"><title>Απόδειξη ${escapeHtml(p.providerRef)}</title>
       <style>body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;max-width:640px;margin:auto}
       h1{font-size:20px;margin:0 0 4px} .muted{color:#64748b;font-size:12px}
       table{width:100%;border-collapse:collapse;margin-top:20px;font-size:13px}
@@ -202,16 +210,16 @@ export const BillingModal: React.FC<BillingModalProps> = ({
       .box{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-top:16px;font-size:12px}
       .total{font-size:18px;font-weight:700;text-align:right;margin-top:16px}</style></head><body>
       <h1>DataInsight Pro — Παραστατικό Πληρωμής</h1>
-      <div class="muted">Αρ. Αναφοράς: ${p.providerRef} · Ημερομηνία: ${new Date(p.createdAt).toLocaleString('el-GR')}</div>
+      <div class="muted">Αρ. Αναφοράς: ${escapeHtml(p.providerRef)} · Ημερομηνία: ${escapeHtml(new Date(p.createdAt).toLocaleString('el-GR'))}</div>
       <div class="box">
-        <strong>Πελάτης:</strong> ${p.userName} (${p.userEmail})<br/>
-        ${inv?.companyName ? `<strong>Επωνυμία:</strong> ${inv.companyName}<br/>` : ''}
-        ${inv?.vatNumber ? `<strong>ΑΦΜ:</strong> ${inv.vatNumber}${inv.taxOffice ? ` · <strong>ΔΟΥ:</strong> ${inv.taxOffice}` : ''}<br/>` : ''}
-        ${inv?.address ? `<strong>Διεύθυνση:</strong> ${inv.address}<br/>` : ''}
-        <strong>Τρόπος Πληρωμής:</strong> ${providerLabel(p.provider)} · <strong>Κατάσταση:</strong> ${statusLabel(p.status)}
+        <strong>Πελάτης:</strong> ${escapeHtml(p.userName)} (${escapeHtml(p.userEmail)})<br/>
+        ${inv?.companyName ? `<strong>Επωνυμία:</strong> ${escapeHtml(inv.companyName)}<br/>` : ''}
+        ${inv?.vatNumber ? `<strong>ΑΦΜ:</strong> ${escapeHtml(inv.vatNumber)}${inv.taxOffice ? ` · <strong>ΔΟΥ:</strong> ${escapeHtml(inv.taxOffice)}` : ''}<br/>` : ''}
+        ${inv?.address ? `<strong>Διεύθυνση:</strong> ${escapeHtml(inv.address)}<br/>` : ''}
+        <strong>Τρόπος Πληρωμής:</strong> ${escapeHtml(providerLabel(p.provider))} · <strong>Κατάσταση:</strong> ${escapeHtml(statusLabel(p.status))}
       </div>
       <table><thead><tr><th>Περιγραφή</th><th>Τύπος</th><th style="text-align:right">Ποσό</th></tr></thead>
-      <tbody><tr><td>DataInsight Pro — ${p.planName}</td><td>${p.billingType === 'monthly' ? 'Μηνιαία Συνδρομή' : 'Εφάπαξ Πακέτο'}</td><td style="text-align:right">€${p.amountEur.toFixed(2)}</td></tr></tbody></table>
+      <tbody><tr><td>DataInsight Pro — ${escapeHtml(p.planName)}</td><td>${p.billingType === 'monthly' ? 'Μηνιαία Συνδρομή' : 'Εφάπαξ Πακέτο'}</td><td style="text-align:right">€${p.amountEur.toFixed(2)}</td></tr></tbody></table>
       <div class="total">Σύνολο: €${p.amountEur.toFixed(2)}</div>
       <script>window.onload=function(){window.print();}</script></body></html>`;
     win.document.write(html);
