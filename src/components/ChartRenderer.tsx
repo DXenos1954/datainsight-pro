@@ -37,6 +37,7 @@ interface ChartRendererProps {
   numericColumns: string[];
   height?: number | '100%';
   large?: boolean;
+  disableAnimation?: boolean;
 }
 
 export const ChartRenderer: React.FC<ChartRendererProps> = ({
@@ -46,6 +47,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
   numericColumns,
   height = 300,
   large = false,
+  disableAnimation = false,
 }) => {
   const { rows, xKey, yKey, seriesKeys, isColumnOrientation } = useMemo(
     () => prepareChartData(data, chart, large ? 100 : 40, headers, numericColumns),
@@ -139,6 +141,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
                 fill={CHART_COLORS[idx % CHART_COLORS.length]}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={seriesKeys.length > 2 ? 28 : 48}
+                isAnimationActive={!disableAnimation}
               />
             ))}
           </BarChart>
@@ -178,6 +181,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
                 strokeWidth={large ? 2.5 : 2}
                 dot={{ r: large ? 4 : 3, fill: CHART_COLORS[idx % CHART_COLORS.length] }}
                 activeDot={{ r: 6 }}
+                isAnimationActive={!disableAnimation}
               />
             ))}
           </LineChart>
@@ -211,6 +215,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
               outerRadius={large ? 135 : 88}
               innerRadius={large ? 48 : 0}
               paddingAngle={1.5}
+              isAnimationActive={!disableAnimation}
               label={({ name, percent }) =>
                 `${String(name).slice(0, 14)} (${((percent ?? 0) * 100).toFixed(0)}%)`
               }
@@ -269,6 +274,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
               name={isColumnOrientation ? seriesKeys[0] : `${xKey} vs ${seriesKeys[0]}`}
               data={rows}
               fill="#2563eb"
+              isAnimationActive={!disableAnimation}
             />
           </ScatterChart>
         </ResponsiveContainer>

@@ -2,23 +2,38 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Languages,
   Loader2,
   Lock,
   Mail,
+  Moon,
   ShieldCheck,
   Sparkles,
+  Sun,
   User,
 } from 'lucide-react';
 import { PlanInfo, UserProfile } from '../types';
 import { LegalModal, LegalTab } from './LegalModal';
+import { Lang, t } from '../lib/i18n';
 import { cn } from '../lib/utils';
 
 interface AuthViewProps {
   plans: PlanInfo[];
   onAuthenticated: (user: UserProfile) => void;
+  lang?: Lang;
+  onToggleLang?: () => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({
+  plans,
+  onAuthenticated,
+  lang = 'el' as Lang,
+  onToggleLang,
+  darkMode = false,
+  onToggleDarkMode,
+}) => {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -127,6 +142,27 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
             DataInsight <span className="text-blue-600">Pro</span>
           </div>
           <div className="flex items-center gap-2">
+            {onToggleLang && (
+              <button
+                type="button"
+                onClick={onToggleLang}
+                title={t(lang, 'langTitle')}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <Languages className="w-3.5 h-3.5" />
+                {lang.toUpperCase()}
+              </button>
+            )}
+            {onToggleDarkMode && (
+              <button
+                type="button"
+                onClick={onToggleDarkMode}
+                title={t(lang, 'darkModeTitle')}
+                className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -140,7 +176,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
                   : 'text-slate-600 hover:bg-slate-100'
               )}
             >
-              Είσοδος
+              {t(lang, 'login')}
             </button>
             <button
               type="button"
@@ -155,7 +191,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
                   : 'text-slate-600 hover:bg-slate-100'
               )}
             >
-              Δωρεάν Εγγραφή
+              {t(lang, 'freeRegister')}
             </button>
           </div>
         </div>
@@ -170,10 +206,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ plans, onAuthenticated }) =>
               Μαθηματική Επικύρωση · Αυτόματη Διόρθωση · AI Insights
             </span>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight">
-              Επαγγελματική ανάλυση, μαθηματικός έλεγχος και παρουσιάσεις από αρχεία Excel &amp; CSV
+              {t(lang, 'authHeroTitle')}
             </h1>
             <p className="text-sm sm:text-base text-slate-600 mt-4 leading-relaxed max-w-2xl">
-              Αυτόματος καθαρισμός δεδομένων, επαλήθευση και επανυπολογισμός Excel τύπων και μαθηματικών εκφράσεων, αυτόματη διόρθωση σφαλμάτων (<code className="text-xs bg-slate-200/70 px-1 py-0.5 rounded">#DIV/0!</code>, ασυμφωνίες αθροισμάτων, τυπογραφικά) και έτοιμες εξαγωγές PowerPoint &amp; Word.
+              {t(lang, 'authHeroSubtitle')}
             </p>
           </div>
 

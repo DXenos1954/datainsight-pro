@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
+  FileSpreadsheet,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -13,13 +14,17 @@ import {
   Search,
   Settings,
   Shield,
+  Tag,
   Trash2,
+  UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
 import {
   ActivityLogEntry,
   AdminOverview,
+  CouponRecord,
+  CouponType,
   PaymentProvider,
   PaymentRecord,
   PaymentSettings,
@@ -35,7 +40,7 @@ interface AdminPanelProps {
   onRefreshCurrentUser: () => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'payments' | 'settings' | 'logs';
+type AdminTab = 'overview' | 'users' | 'payments' | 'coupons' | 'settings' | 'logs';
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   currentUser,
@@ -46,9 +51,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
   const [logs, setLogs] = useState<ActivityLogEntry[]>([]);
   const [paySettings, setPaySettings] = useState<PaymentSettings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Create user state
+  const [showCreateUser, setShowCreateUser] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<UserRole>('user');
+  const [newUserPlan, setNewUserPlan] = useState<PlanId>('starter');
+
+  // Create coupon state
+  const [couponCode, setCouponCode] = useState('');
+  const [couponType, setCouponType] = useState<CouponType>('percent');
+  const [couponValue, setCouponValue] = useState('20');
+  const [couponMaxUses, setCouponMaxUses] = useState('50');
+  const [couponExpires, setCouponExpires] = useState('');
 
   const [userSearch, setUserSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentRecord['status']>('all');
@@ -66,24 +87,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setIsLoading(true);
     setError(null);
     try {
-      const [ovRes, uRes, pRes, lRes, sRes] = await Promise.all([
+      const [ovRes, uRes, pRes, cRes, lRes, sRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/users'),
         fetch('/api/admin/payments'),
+        fetch('/api/admin/coupons'),
         fetch('/api/admin/logs'),
         fetch('/api/admin/payment-settings'),
       ]);
       if (!ovRes.ok) throw new Error('Αποτυχία φόρτωσης δεδομένων διαχειριστή.');
-      const [ovData, uData, pData, lData, sData] = await Promise.all([
+      const [ovData, uData, pData, cData, lData, sData] = await Promise.all([
         ovRes.json(),
         uRes.json(),
         pRes.json(),
+        cRes.json(),
         lRes.json(),
         sRes.json(),
       ]);
       setOverview(ovData);
       setUsers(uData.users || []);
       setPayments(pData.payments || []);
+      setCoupons(cData.coupons || []);
       setLogs(lData.logs || []);
       if (sData.settings) setPaySettings(sData.settings);
     } catch (err) {
@@ -166,6 +190,100 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       showToast(data.message || `Ο κωδικός του χρήστη ${user.email} ενημερώθηκε.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Σφάλμα επαναφοράς κωδικού.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleExportAccounting = async () => {
+    const { exportAdminAccountingExcel } = await import('../lib/exporters');
+    exportAdminAccountingExcel(payments, users);
+    showToast('Εξήχθη το λογιστικό αρχείο Excel (Πληρωμές, Μηνιαία Έσοδα & Χρήστες).');
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusyId('create-user');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newUserName,
+          email: newUserEmail,
+          password: newUserPassword,
+          role: newUserRole,
+          plan: newUserPlan,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Αποτυχία δημιουργίας χρήστη.');
+      setNewUserName('');
+      setNewUserEmail('');
+      setNewUserPassword('');
+      setShowCreateUser(false);
+      await loadAll();
+      showToast(`Ο χρήστης ${data.user.email} δημιουργήθηκε επιτυχώς!`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Σφάλμα δημιουργίας χρήστη.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusyId('create-coupon');
+    try {
+      const res = await fetch('/api/admin/coupons', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: couponCode,
+          type: couponType,
+          value: Number(couponValue),
+          maxUses: Number(couponMaxUses) || 0,
+          expiresAt: couponExpires ? new Date(couponExpires).toISOString() : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Αποτυχία δημιουργίας κουπονιού.');
+      setCouponCode('');
+      setCouponExpires('');
+      await loadAll();
+      showToast(`Το κουπόνι ${data.coupon.code} δημιουργήθηκε!`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Σφάλμα δημιουργίας κουπονιού.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleCoupon = async (c: CouponRecord) => {
+    setBusyId(c.id);
+    try {
+      const res = await fetch(`/api/admin/coupons/${c.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: !c.isActive }),
+      });
+      if (res.ok) await loadAll();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteCoupon = async (c: CouponRecord) => {
+    if (!window.confirm(`Διαγραφή κουπονιού ${c.code};`)) return;
+    setBusyId(c.id);
+    try {
+      const res = await fetch(`/api/admin/coupons/${c.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        await loadAll();
+        showToast(`Το κουπόνι ${c.code} διαγράφηκε.`);
+      }
     } finally {
       setBusyId(null);
     }
@@ -272,14 +390,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={loadAll}
-          disabled={isLoading}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors self-start sm:self-center"
-        >
-          <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
-          Ανανέωση
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <button
+            onClick={handleExportAccounting}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Excel Λογιστηρίου
+          </button>
+          <button
+            onClick={loadAll}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+          >
+            <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
+            Ανανέωση
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation */}
@@ -296,6 +423,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             label: `Πληρωμές (${payments.length})`,
             icon: <CreditCard className="w-3.5 h-3.5" />,
             badge: overview?.pendingPayments || 0,
+          },
+          {
+            id: 'coupons' as AdminTab,
+            label: `Κουπόνια (${coupons.length})`,
+            icon: <Tag className="w-3.5 h-3.5" />,
           },
           {
             id: 'settings' as AdminTab,
@@ -491,17 +623,101 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-slate-900">Διαχείριση Χρηστών</h2>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Αναζήτηση email, ονόματος, πλάνου..."
-                    className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-64"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateUser((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {showCreateUser ? 'Κλείσιμο Φόρμας' : 'Νέος Χρήστης'}
+                  </button>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Αναζήτηση email, ονόματος, πλάνου..."
+                      className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-64"
+                    />
+                  </div>
                 </div>
               </div>
+
+              {showCreateUser && (
+                <form
+                  onSubmit={handleCreateUser}
+                  className="px-5 py-4 bg-blue-50/40 border-b border-blue-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs items-end"
+                >
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Ονοματεπώνυμο</label>
+                    <input
+                      type="text"
+                      required
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                      placeholder="Ονοματεπώνυμο"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Email</label>
+                    <input
+                      type="email"
+                      required
+                      value={newUserEmail}
+                      onChange={(e) => setNewUserEmail(e.target.value)}
+                      placeholder="client@company.gr"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Κωδικός</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
+                      placeholder="Τουλάχιστον 6 χαρ."
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Πλάνο</label>
+                    <select
+                      value={newUserPlan}
+                      onChange={(e) => setNewUserPlan(e.target.value as PlanId)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                    >
+                      <option value="free">Free (€0)</option>
+                      <option value="starter">Starter (€20)</option>
+                      <option value="pro_pack">Pro Pack (€35)</option>
+                      <option value="ultimate">Ultimate (€50)</option>
+                      <option value="pro_monthly">Pro Monthly (€60)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Ρόλος</label>
+                    <select
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                    >
+                      <option value="user">User</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyId === 'create-user'}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                  >
+                    Δημιουργία
+                  </button>
+                </form>
+              )}
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
@@ -759,6 +975,141 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </table>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 3B: COUPONS */}
+          {tab === 'coupons' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleCreateCoupon}
+                className="bg-white rounded-xl border border-slate-200 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs items-end"
+              >
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Κωδικός Κουπονιού</label>
+                  <input
+                    type="text"
+                    required
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    placeholder="π.χ. WELCOME20"
+                    className="w-full px-3 py-2 font-mono bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Τύπος</label>
+                  <select
+                    value={couponType}
+                    onChange={(e) => setCouponType(e.target.value as CouponType)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                  >
+                    <option value="percent">Έκπτωση (%)</option>
+                    <option value="credits">Δωρεάν Μονάδες AI</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    {couponType === 'percent' ? 'Ποσοστό (%)' : 'Μονάδες AI'}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={couponType === 'percent' ? 95 : 1000}
+                    value={couponValue}
+                    onChange={(e) => setCouponValue(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Όριο Χρήσεων (0=∞)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={couponMaxUses}
+                    onChange={(e) => setCouponMaxUses(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Λήξη (προαιρετ.)</label>
+                  <input
+                    type="date"
+                    value={couponExpires}
+                    onChange={(e) => setCouponExpires(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busyId === 'create-coupon'}
+                  className="px-4 py-2 font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                >
+                  Δημιουργία
+                </button>
+              </form>
+
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                {coupons.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-slate-400">
+                    Δεν έχετε δημιουργήσει κουπόνια ακόμα. Δημιουργήστε π.χ. <code>WELCOME20</code> (-20%) ή <code>FREE10</code> (+10 μονάδες AI).
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Κωδικός</th>
+                          <th className="px-4 py-3 font-semibold">Όφελος</th>
+                          <th className="px-4 py-3 font-semibold">Χρήσεις</th>
+                          <th className="px-4 py-3 font-semibold">Λήξη</th>
+                          <th className="px-4 py-3 font-semibold">Κατάσταση</th>
+                          <th className="px-4 py-3 font-semibold text-right">Ενέργειες</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {coupons.map((c) => (
+                          <tr key={c.id} className="hover:bg-slate-50/60">
+                            <td className="px-4 py-3 font-mono font-bold text-slate-900">{c.code}</td>
+                            <td className="px-4 py-3 text-slate-700">
+                              {c.type === 'percent' ? `Έκπτωση -${c.value}%` : `+${c.value} μονάδες AI`}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-600">
+                              {c.usedCount} / {c.maxUses === 0 ? '∞' : c.maxUses}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
+                              {c.expiresAt ? new Date(c.expiresAt).toLocaleDateString('el-GR') : 'Χωρίς λήξη'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <button
+                                onClick={() => handleToggleCoupon(c)}
+                                className={cn(
+                                  'px-2.5 py-0.5 rounded-full text-[11px] font-medium border',
+                                  c.isActive
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                                )}
+                              >
+                                {c.isActive ? 'Ενεργό' : 'Ανενεργό'}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                onClick={() => handleDeleteCoupon(c)}
+                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

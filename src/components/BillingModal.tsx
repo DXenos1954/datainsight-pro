@@ -12,10 +12,12 @@ import {
   Receipt,
   Smartphone,
   Sparkles,
+  Tag,
   Wallet,
   X,
 } from 'lucide-react';
 import {
+  CouponRecord,
   InvoiceDetails,
   PaymentProvider,
   PaymentRecord,
@@ -59,6 +61,10 @@ export const BillingModal: React.FC<BillingModalProps> = ({
     taxOffice: '',
     address: '',
   });
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponRecord | null>(null);
+  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
+  const [isCheckingCoupon, setIsCheckingCoupon] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -121,6 +127,62 @@ export const BillingModal: React.FC<BillingModalProps> = ({
 
   const activePlan = plans.find((p) => p.id === selectedPlan) || plans[0];
 
+  const effectivePriceEur =
+    activePlan && appliedCoupon && appliedCoupon.type === 'percent'
+      ? Math.max(1, Number((activePlan.priceEur * (1 - appliedCoupon.value / 100)).toFixed(2)))
+      : activePlan?.priceEur ?? 0;
+
+  const handleValidateCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setIsCheckingCoupon(true);
+    setCouponFeedback(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/billing/validate-coupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, planId: activePlan?.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAppliedCoupon(null);
+        setCouponFeedback(data?.error || 'Μη έγκυρος κωδικός.');
+        return;
+      }
+      setAppliedCoupon(data.coupon);
+      setCouponFeedback(data.message);
+    } catch {
+      setCouponFeedback('Σφάλμα ελέγχου κουπονιού.');
+    } finally {
+      setIsCheckingCoupon(false);
+    }
+  };
+
+  const handleRedeemCreditsCoupon = async () => {
+    if (!appliedCoupon || appliedCoupon.type !== 'credits') return;
+    setIsCheckingCoupon(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/billing/redeem-coupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: appliedCoupon.code }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Αποτυχία εξαργύρωσης.');
+      if (data.user) onUserUpdated(data.user);
+      setSuccessMsg(data.message);
+      setAppliedCoupon(null);
+      setCouponInput('');
+      setCouponFeedback(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Αποτυχία εξαργύρωσης.');
+    } finally {
+      setIsCheckingCoupon(false);
+    }
+  };
+
   const handleCopy = async (text: string, key: string) => {
     if (!text) return;
     try {
@@ -148,6 +210,8 @@ export const BillingModal: React.FC<BillingModalProps> = ({
           referenceNote:
             method === 'iris' || method === 'web_banking' ? referenceNote : undefined,
           invoiceDetails: needsInvoice ? invoiceDetails : undefined,
+          couponCode:
+            appliedCoupon && appliedCoupon.type === 'percent' ? appliedCoupon.code : undefined,
         }),
       });
       const data = await res.json();
@@ -700,6 +764,55 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 )}
               </div>
 
+              {/* Promo Code / Coupon Box */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span className="font-semibold text-slate-800">Έχετε κωδικό κουπονιού;</span>
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="π.χ. WELCOME20"
+                    className="px-3 py-1.5 font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-44"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCheckingCoupon || !couponInput.trim()}
+                    onClick={handleValidateCoupon}
+                    className="px-3 py-1.5 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    Έλεγχος
+                  </button>
+                  {appliedCoupon?.type === 'credits' && (
+                    <button
+                      type="button"
+                      disabled={isCheckingCoupon}
+                      onClick={handleRedeemCreditsCoupon}
+                      className="px-3 py-1.5 font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                    >
+                      Εξαργύρωση (+{appliedCoupon.value} μονάδες AI)
+                    </button>
+                  )}
+                </div>
+                {couponFeedback && (
+                  <p
+                    className={cn(
+                      'text-[11px] font-medium',
+                      appliedCoupon ? 'text-emerald-700' : 'text-red-600'
+                    )}
+                  >
+                    {couponFeedback}
+                    {appliedCoupon?.type === 'percent' && activePlan && (
+                      <>
+                        {' '}
+                        — Τελική τιμή: <strong>€{effectivePriceEur}</strong> (από €{activePlan.priceEur})
+                      </>
+                    )}
+                  </p>
+                )}
+              </div>
+
               {error && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -745,14 +858,14 @@ export const BillingModal: React.FC<BillingModalProps> = ({
                 >
                   {isProcessing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {method === 'viva'
-                    ? `Πληρωμή €${activePlan.priceEur} με Viva.com (Κάρτα / IRIS)`
+                    ? `Πληρωμή €${effectivePriceEur} με Viva.com (Κάρτα / IRIS)`
                     : method === 'stripe'
-                      ? `Πληρωμή €${activePlan.priceEur} με Κάρτα (Stripe)`
+                      ? `Πληρωμή €${effectivePriceEur} με Κάρτα (Stripe)`
                       : method === 'iris'
-                        ? `Καταχώρηση Πληρωμής IRIS (€${activePlan.priceEur})`
+                        ? `Καταχώρηση Πληρωμής IRIS (€${effectivePriceEur})`
                         : method === 'web_banking'
-                          ? `Καταχώρηση Εμβάσματος Web Banking (€${activePlan.priceEur})`
-                          : `Δοκιμαστική Ενεργοποίηση €${activePlan.priceEur}`}
+                          ? `Καταχώρηση Εμβάσματος Web Banking (€${effectivePriceEur})`
+                          : `Δοκιμαστική Ενεργοποίηση €${effectivePriceEur}`}
                 </button>
               </div>
             </div>

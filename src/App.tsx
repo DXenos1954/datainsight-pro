@@ -9,12 +9,15 @@ import {
   FileSpreadsheet,
   FolderClock,
   GitCompare,
+  Languages,
   Loader2,
   LogOut,
+  Moon,
   Presentation,
   Printer,
   Shield,
   Sparkles,
+  Sun,
   Table as TableIcon,
   Upload,
   User as UserIcon,
@@ -37,16 +40,7 @@ import {
 } from './lib/statistics';
 import { validateAndRepairWorksheet } from './lib/formulaValidator';
 import { createSampleWorkbook } from './lib/sampleData';
-import {
-  exportChartsToWord,
-  exportCleanedCSV,
-  exportCleanedWorkbook,
-  exportPresentationPPTX,
-  exportReportElementToPDF,
-  exportStatsToExcel,
-  exportSummaryToWord,
-  exportValidationReportExcel,
-} from './lib/exporters';
+import { getInitialLang, Lang, persistLang, t } from './lib/i18n';
 import { DataView } from './components/DataView';
 import { StatsView } from './components/StatsView';
 import { ChartsView } from './components/ChartsView';
@@ -92,6 +86,33 @@ export default function App() {
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+
+  // Theme & Language State
+  const [lang, setLang] = useState<Lang>(() => getInitialLang());
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('datainsight_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem('datainsight_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    persistLang(lang);
+  }, [lang]);
+
+  const toggleDarkMode = () => setDarkMode((d) => !d);
+  const toggleLang = () => setLang((l) => (l === 'el' ? 'en' : 'el'));
 
   // Workbook State
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
@@ -169,7 +190,35 @@ export default function App() {
     fetchSession();
     const params = new URLSearchParams(window.location.search);
     const paymentStatus = params.get('payment');
-    if (paymentStatus === 'success') {
+    const vivaTxId = params.get('t');
+    const vivaOrderCode = params.get('s');
+
+    if (vivaTxId) {
+      // Immediate server-side Viva.com Smart Checkout transaction verification
+      fetch('/api/billing/viva-confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transactionId: vivaTxId, orderCode: vivaOrderCode }),
+      })
+        .then((res) => res.json())
+        .then((payload) => {
+          if (payload?.user) setCurrentUser(payload.user);
+          if (payload?.message) {
+            setPaymentBanner(payload.message);
+          } else if (payload?.error) {
+            setPaymentBanner(payload.error);
+          } else {
+            setPaymentBanner('Η πληρωμή Viva.com επαληθεύτηκε! Το πακέτο σας ενημερώθηκε.');
+          }
+          fetchSession();
+        })
+        .catch(() => {
+          setPaymentBanner(
+            'Η πληρωμή σας καταχωρήθηκε. Εάν οι μονάδες δεν ενημερώθηκαν άμεσα, ανανεώστε τη σελίδα.'
+          );
+        });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (paymentStatus === 'success') {
       setPaymentBanner('Η πληρωμή σας ολοκληρώθηκε! Το πακέτο και οι μονάδες ενημερώθηκαν.');
       window.history.replaceState({}, '', window.location.pathname);
     } else if (paymentStatus === 'cancelled') {
@@ -294,6 +343,8 @@ export default function App() {
             rowCount: targetData.length,
             sheetName: sheetLabel,
             fileName: fileLabel,
+            healthScore: validationReport?.healthScore ?? 100,
+            totalAutoFixed: validationReport?.totalAutoFixed ?? 0,
           }),
         });
 
@@ -356,7 +407,7 @@ export default function App() {
         }
       }
     },
-    []
+    [validationReport]
   );
 
   const extractSheet = useCallback(
@@ -554,22 +605,35 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center gap-2.5 text-sm text-slate-600">
         <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
-        Φόρτωση DataInsight Pro...
+        {t(lang, 'loading')}
       </div>
     );
   }
 
   if (!currentUser) {
-    return <AuthView plans={plans} onAuthenticated={(u) => setCurrentUser(u)} />;
+    return (
+      <AuthView
+        plans={plans}
+        onAuthenticated={(u) => setCurrentUser(u)}
+        lang={lang}
+        onToggleLang={toggleLang}
+        darkMode={darkMode}
+        onToggleDarkMode={toggleDarkMode}
+      />
+    );
   }
 
   const navItems: { id: WorkspaceTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'data', label: 'Δεδομένα & Έλεγχος', icon: <TableIcon className="w-3.5 h-3.5" /> },
-    { id: 'stats', label: 'Στατιστική', icon: <BarChart3 className="w-3.5 h-3.5" /> },
-    { id: 'charts', label: 'Γραφήματα', icon: <BarChart2 className="w-3.5 h-3.5" /> },
-    { id: 'diff', label: 'Σύγκριση', icon: <GitCompare className="w-3.5 h-3.5" /> },
-    { id: 'ai', label: 'Ανάλυση AI', icon: <Sparkles className="w-3.5 h-3.5" /> },
-    { id: 'presentation', label: 'Παρουσίαση', icon: <Presentation className="w-3.5 h-3.5" /> },
+    { id: 'data', label: t(lang, 'navData'), icon: <TableIcon className="w-3.5 h-3.5" /> },
+    { id: 'stats', label: t(lang, 'navStats'), icon: <BarChart3 className="w-3.5 h-3.5" /> },
+    { id: 'charts', label: t(lang, 'navCharts'), icon: <BarChart2 className="w-3.5 h-3.5" /> },
+    { id: 'diff', label: t(lang, 'navDiff'), icon: <GitCompare className="w-3.5 h-3.5" /> },
+    { id: 'ai', label: t(lang, 'navAI'), icon: <Sparkles className="w-3.5 h-3.5" /> },
+    {
+      id: 'presentation',
+      label: t(lang, 'navPresentation'),
+      icon: <Presentation className="w-3.5 h-3.5" />,
+    },
   ];
 
   const handleSaveCurrentAnalysis = async () => {
@@ -592,6 +656,7 @@ export default function App() {
   const handleExportPDF = async () => {
     setIsExportingPDF(true);
     try {
+      const { exportReportElementToPDF } = await import('./lib/exporters');
       await exportReportElementToPDF(printReportRef.current, fileName);
     } finally {
       setIsExportingPDF(false);
@@ -647,14 +712,34 @@ export default function App() {
           )}
 
           {/* Zone 3: Account, Billing, Admin & Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLang}
+              title={t(lang, 'langTitle')}
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              {lang.toUpperCase()}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              title={t(lang, 'darkModeTitle')}
+              aria-label={t(lang, 'darkModeTitle')}
+              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+
             <button
               onClick={() => setShowSavedModal(true)}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
-              title="Αποθηκευμένες Αναλύσεις"
+              title={t(lang, 'history')}
             >
               <FolderClock className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Ιστορικό</span>
+              <span className="hidden lg:inline">{t(lang, 'history')}</span>
             </button>
 
             <button
@@ -681,7 +766,7 @@ export default function App() {
                 )}
               >
                 <Shield className="w-3.5 h-3.5" />
-                Διαχειριστής
+                {t(lang, 'admin')}
               </button>
             )}
 
@@ -690,14 +775,14 @@ export default function App() {
                 onClick={handleResetWorkspace}
                 className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
               >
-                Νέο Αρχείο
+                {t(lang, 'newFile')}
               </button>
             ) : !showAdminPanel ? (
               <button
                 onClick={handleLoadSample}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
               >
-                Δείγμα Δεδομένων
+                {t(lang, 'sampleData')}
               </button>
             ) : null}
 
@@ -713,8 +798,8 @@ export default function App() {
             <button
               onClick={handleLogout}
               className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-              title="Αποσύνδεση"
-              aria-label="Αποσύνδεση"
+              title={t(lang, 'logout')}
+              aria-label={t(lang, 'logout')}
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -749,10 +834,10 @@ export default function App() {
           <div className="max-w-3xl mx-auto pt-6">
             <div className="text-center mb-8">
               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-                Καθαρισμός, μαθηματική επικύρωση, στατιστική &amp; παρουσιάσεις
+                {t(lang, 'heroTitle')}
               </h1>
               <p className="text-sm sm:text-base text-slate-500 mt-3 max-w-xl mx-auto leading-relaxed">
-                Ανεβάστε ένα αρχείο Excel ή CSV για αυτόματο καθαρισμό, επαλήθευση μαθηματικών εκφράσεων, αυτόματη διόρθωση λαθών, γραφήματα και εξαγωγή σε PowerPoint ή Word.
+                {t(lang, 'heroSubtitle')}
               </p>
             </div>
 
@@ -780,10 +865,10 @@ export default function App() {
               </div>
 
               <h2 className="text-lg font-semibold text-slate-900">
-                Σύρετε εδώ το αρχείο Excel ή CSV
+                {t(lang, 'dropTitle')}
               </h2>
               <p className="text-xs text-slate-500 mt-1.5 mb-6">
-                Υποστηρίζονται .xlsx, .xls και .csv — με αυτόματη επικύρωση τύπων Excel &amp; διόρθωση σφαλμάτων
+                {t(lang, 'dropSubtitle')}
               </p>
 
               <div className="flex flex-wrap items-center justify-center gap-3">
@@ -792,13 +877,13 @@ export default function App() {
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
-                  Επιλογή Αρχείου
+                  {t(lang, 'chooseFile')}
                 </button>
                 <button
                   onClick={handleLoadSample}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  Φόρτωση Δείγματος Δεδομένων
+                  {t(lang, 'loadSample')}
                 </button>
               </div>
 
@@ -818,28 +903,16 @@ export default function App() {
             {/* Capabilities Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mt-10 pt-8 border-t border-slate-200 text-left">
               <div>
-                <h3 className="text-xs font-semibold text-slate-900">
-                  01. Μαθηματική Επικύρωση &amp; Διόρθωση
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Επανυπολογισμός Excel τύπων, εντοπισμός #DIV/0!, ασυμφωνιών αθροισμάτων και αυτόματη διόρθωση σφαλμάτων.
-                </p>
+                <h3 className="text-xs font-semibold text-slate-900">{t(lang, 'cap1Title')}</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">{t(lang, 'cap1Desc')}</p>
               </div>
               <div>
-                <h3 className="text-xs font-semibold text-slate-900">
-                  02. Στατιστική &amp; Γραφήματα
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Μέσος όρος, διάμεσος, IQR, 95% CI, συσχετίσεις Pearson και διαδραστικά γραφήματα με εξαγωγή PNG.
-                </p>
+                <h3 className="text-xs font-semibold text-slate-900">{t(lang, 'cap2Title')}</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">{t(lang, 'cap2Desc')}</p>
               </div>
               <div>
-                <h3 className="text-xs font-semibold text-slate-900">
-                  03. AI Insights &amp; Αναφορές
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Εξαγωγή σε PowerPoint (.pptx), Word (.docx) με ενσωματωμένα γραφήματα, Excel 3 φύλλων και CSV.
-                </p>
+                <h3 className="text-xs font-semibold text-slate-900">{t(lang, 'cap3Title')}</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">{t(lang, 'cap3Desc')}</p>
               </div>
             </div>
           </div>
@@ -851,16 +924,18 @@ export default function App() {
                 <span className="font-semibold text-slate-900">{fileName}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {data.length.toLocaleString('el-GR')} εγγραφές
+                  {data.length.toLocaleString('el-GR')} {t(lang, 'rowsLabel')}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{headers.length} στήλες</span>
+                <span className="font-mono tabular-nums">
+                  {headers.length} {t(lang, 'colsLabel')}
+                </span>
                 {validationReport && validationReport.totalAutoFixed > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
                       <CheckCircle2 className="w-3 h-3" />
-                      {validationReport.totalAutoFixed} αυτόματες διορθώσεις
+                      {validationReport.totalAutoFixed} {t(lang, 'autoFixesLabel')}
                     </span>
                   </>
                 )}
@@ -869,7 +944,7 @@ export default function App() {
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1.5 text-blue-600 font-medium">
                       <Loader2 className="w-3 h-3 animate-spin" />
-                      Ανάλυση AI σε εξέλιξη
+                      {t(lang, 'aiRunning')}
                     </span>
                   </>
                 )}
@@ -879,7 +954,7 @@ export default function App() {
                 {sheetNames.length > 1 && (
                   <div className="flex items-center gap-2 text-xs">
                     <label htmlFor="sheet-select" className="text-slate-500 font-medium">
-                      Φύλλο:
+                      {t(lang, 'sheetLabel')}
                     </label>
                     <select
                       id="sheet-select"
@@ -905,7 +980,7 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    Ανάλυση AI {currentUser.credits >= 0 ? '(1 μονάδα)' : ''}
+                    {t(lang, 'runAI')} {currentUser.credits >= 0 ? t(lang, 'oneCredit') : ''}
                   </button>
                 )}
 
@@ -919,7 +994,7 @@ export default function App() {
                   ) : (
                     <FileDown className="w-3.5 h-3.5" />
                   )}
-                  Λήψη PDF
+                  {t(lang, 'downloadPDF')}
                 </button>
 
                 <button
@@ -927,7 +1002,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Εκτύπωση
+                  {t(lang, 'print')}
                 </button>
               </div>
             </div>
@@ -955,12 +1030,14 @@ export default function App() {
                 onRedo={() => setHistoryIndex((i) => Math.min(overrideHistory.length - 1, i + 1))}
                 onEditCell={pushCellOverride}
                 onResetManualEdits={resetCellOverrides}
-                onDownloadValidationReport={() => {
+                onDownloadValidationReport={async () => {
                   if (validationReport) {
+                    const { exportValidationReportExcel } = await import('./lib/exporters');
                     exportValidationReportExcel(validationReport, fileName, currentSheet);
                   }
                 }}
-                onDownloadExcel={() =>
+                onDownloadExcel={async () => {
+                  const { exportCleanedWorkbook } = await import('./lib/exporters');
                   exportCleanedWorkbook(
                     workbook,
                     sheetNames,
@@ -968,9 +1045,12 @@ export default function App() {
                     data,
                     fileName,
                     validationReport
-                  )
-                }
-                onDownloadCSV={() => exportCleanedCSV(headers, data, fileName)}
+                  );
+                }}
+                onDownloadCSV={async () => {
+                  const { exportCleanedCSV } = await import('./lib/exporters');
+                  exportCleanedCSV(headers, data, fileName);
+                }}
               />
             )}
 
@@ -980,9 +1060,10 @@ export default function App() {
                 headers={headers}
                 numericHeaders={numericColumns}
                 currentSheet={currentSheet}
-                onExportExcel={(refCol) =>
-                  exportStatsToExcel(data, headers, numericColumns, refCol, currentSheet)
-                }
+                onExportExcel={async (refCol) => {
+                  const { exportStatsToExcel } = await import('./lib/exporters');
+                  exportStatsToExcel(data, headers, numericColumns, refCol, currentSheet);
+                }}
               />
             )}
 
@@ -996,9 +1077,17 @@ export default function App() {
                 isLoadingAI={isAnalyzingAI}
                 aiError={aiError}
                 onRequestAICharts={() => runAIAnalysis(data, headers, currentSheet, fileName)}
-                onExportWord={(images) =>
-                  exportChartsToWord(orderedCharts, data, fileName, images, headers, numericColumns)
-                }
+                onExportWord={async (images) => {
+                  const { exportChartsToWord } = await import('./lib/exporters');
+                  await exportChartsToWord(
+                    orderedCharts,
+                    data,
+                    fileName,
+                    images,
+                    headers,
+                    numericColumns
+                  );
+                }}
               />
             )}
 
@@ -1019,8 +1108,11 @@ export default function App() {
                 isLoading={isAnalyzingAI}
                 error={aiError}
                 onRefresh={() => runAIAnalysis(data, headers, currentSheet, fileName)}
-                onExportWord={() => {
-                  if (insights) exportSummaryToWord(insights, fileName, currentSheet);
+                onExportWord={async () => {
+                  if (insights) {
+                    const { exportSummaryToWord } = await import('./lib/exporters');
+                    await exportSummaryToWord(insights, fileName, currentSheet);
+                  }
                 }}
                 chatMessages={chatMessages}
                 isAsking={isAskingAI}
@@ -1049,6 +1141,7 @@ export default function App() {
                 onRefreshAI={() => runAIAnalysis(data, headers, currentSheet, fileName)}
                 onExportPPTX={async () => {
                   if (insights) {
+                    const { exportPresentationPPTX } = await import('./lib/exporters');
                     await exportPresentationPPTX(
                       insights,
                       orderedCharts,
@@ -1133,7 +1226,10 @@ export default function App() {
 
       {/* Dedicated Print / PDF Report Layout */}
       {hasData && (
-        <div ref={printReportRef} className="hidden print-only p-6 space-y-8 bg-white text-slate-900">
+        <div
+          ref={printReportRef}
+          className="hidden print-only print-report-light p-6 space-y-8 bg-white text-slate-900"
+        >
           <div className="border-b-2 border-slate-900 pb-4 flex items-end justify-between">
             <div>
               <h1 className="text-2xl font-bold">Ολοκληρωμένη Έκθεση Ανάλυσης Δεδομένων</h1>
@@ -1155,8 +1251,70 @@ export default function App() {
             </section>
           )}
 
+          {validationReport && (
+            <section>
+              <h2 className="text-base font-bold mb-2">
+                2. Μαθηματική Επικύρωση &amp; Έλεγχος Λαθών
+              </h2>
+              <div className="grid grid-cols-4 gap-3 mb-3 text-[10px]">
+                <div className="p-2 border border-slate-300 rounded">
+                  <div className="text-slate-500">Ακεραιότητα</div>
+                  <div className="text-sm font-bold font-mono">{validationReport.healthScore}%</div>
+                </div>
+                <div className="p-2 border border-slate-300 rounded">
+                  <div className="text-slate-500">Τύποι Excel</div>
+                  <div className="text-sm font-bold font-mono">
+                    {validationReport.totalFormulas}
+                  </div>
+                </div>
+                <div className="p-2 border border-slate-300 rounded">
+                  <div className="text-slate-500">Λάθη που Εντοπίστηκαν</div>
+                  <div className="text-sm font-bold font-mono">
+                    {validationReport.totalErrorsFound}
+                  </div>
+                </div>
+                <div className="p-2 border border-slate-300 rounded">
+                  <div className="text-slate-500">Αυτόματες Διορθώσεις</div>
+                  <div className="text-sm font-bold font-mono">
+                    {validationReport.totalAutoFixed}
+                  </div>
+                </div>
+              </div>
+              {validationReport.issues.length > 0 && (
+                <table className="w-full text-left border-collapse text-[9px]">
+                  <thead>
+                    <tr className="bg-slate-100">
+                      <th className="p-1.5 border border-slate-300">Κελί</th>
+                      <th className="p-1.5 border border-slate-300">Στήλη</th>
+                      <th className="p-1.5 border border-slate-300">Πριν</th>
+                      <th className="p-1.5 border border-slate-300">Μετά</th>
+                      <th className="p-1.5 border border-slate-300">Επεξήγηση</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {validationReport.issues.slice(0, 15).map((iss) => (
+                      <tr key={iss.id}>
+                        <td className="p-1.5 border border-slate-200 font-mono font-semibold">
+                          {iss.cellRef}
+                        </td>
+                        <td className="p-1.5 border border-slate-200">{iss.column}</td>
+                        <td className="p-1.5 border border-slate-200 font-mono">
+                          {iss.originalValue}
+                        </td>
+                        <td className="p-1.5 border border-slate-200 font-mono font-semibold">
+                          {iss.correctedValue}
+                        </td>
+                        <td className="p-1.5 border border-slate-200">{iss.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          )}
+
           <section>
-            <h2 className="text-base font-bold mb-3">2. Περιγραφική Στατιστική ανά Στήλη</h2>
+            <h2 className="text-base font-bold mb-3">3. Περιγραφική Στατιστική ανά Στήλη</h2>
             <table className="w-full text-left border-collapse text-[10px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -1201,7 +1359,7 @@ export default function App() {
 
           {orderedCharts.length > 0 && (
             <section className="space-y-6">
-              <h2 className="text-base font-bold">3. Γραφικές Παραστάσεις</h2>
+              <h2 className="text-base font-bold">4. Γραφικές Παραστάσεις</h2>
               <div className="grid grid-cols-2 gap-6">
                 {orderedCharts.slice(0, 6).map((chart) => (
                   <div
@@ -1217,6 +1375,7 @@ export default function App() {
                         headers={headers}
                         numericColumns={numericColumns}
                         height={220}
+                        disableAnimation
                       />
                     </div>
                   </div>

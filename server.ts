@@ -5,10 +5,11 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import crypto from 'crypto';
 import { db, sanitizeUser } from './server/db';
 import { AuthedRequest, requireAuth } from './server/auth';
 import { registerPlatformRoutes, registerStripeWebhookRoute } from './server/routes';
-import { securityHeaders } from './server/security';
+import { createRateLimiter, securityHeaders } from './server/security';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,7 +108,18 @@ async function startServer() {
   // Auth, Billing & Admin APIs
   registerPlatformRoutes(app, MODEL_NAME);
 
-  app.post('/api/analyze', requireAuth, async (req: AuthedRequest, res) => {
+  const aiAnalyzeLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    message: 'Υπέρβαση ορίου αιτημάτων ανάλυσης AI (25 ανά 15 λεπτά). Δοκιμάστε σε λίγο.',
+  });
+  const aiAskLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    message: 'Υπέρβαση ορίου ερωτήσεων AI (60 ανά 15 λεπτά). Δοκιμάστε σε λίγο.',
+  });
+
+  app.post('/api/analyze', aiAnalyzeLimiter, requireAuth, async (req: AuthedRequest, res) => {
     try {
       const user = req.user!;
       const isUnlimited =
@@ -252,12 +264,27 @@ ${JSON.stringify(sample, null, 2)}
 
       const parsed = JSON.parse(text);
 
-      // Deduct 1 credit for non-unlimited accounts after successful analysis
+      // Deduct 1 credit for non-unlimited accounts after successful analysis & auto-save snapshot
       let updatedUser = user;
       if (!isUnlimited) {
         const nextCredits = Math.max(0, user.credits - 1);
         updatedUser = (await db.updateUser(user.id, { credits: nextCredits })) || user;
       }
+      await db.saveAnalysis({
+        id: `anl_${crypto.randomUUID().slice(0, 12)}`,
+        userId: user.id,
+        fileName: String(fileName || 'Dataset').slice(0, 140),
+        sheetName: String(sheetName || 'Sheet1').slice(0, 80),
+        rowCount: Number(rowCount) || 0,
+        columnCount: headers.length,
+        healthScore: Number(req.body?.healthScore) || 100,
+        totalAutoFixed: Number(req.body?.totalAutoFixed) || 0,
+        summary: String(parsed.summary || '').slice(0, 4000),
+        keyFindings: Array.isArray(parsed.keyFindings)
+          ? parsed.keyFindings.slice(0, 10).map((k: unknown) => String(k).slice(0, 300))
+          : [],
+        createdAt: new Date().toISOString(),
+      });
       await db.addLog(
         user.id,
         user.email,
@@ -273,7 +300,7 @@ ${JSON.stringify(sample, null, 2)}
     }
   });
 
-  app.post('/api/ask', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ask', aiAskLimiter, requireAuth, async (req: AuthedRequest, res) => {
     try {
       const user = req.user!;
       const isUnlimited =

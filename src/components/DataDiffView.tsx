@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { DataRow } from '../types';
 import { parseNumberSafely } from '../lib/statistics';
-import { exportDiffReportExcel } from '../lib/exporters';
 import { cn } from '../lib/utils';
 
 interface DataDiffViewProps {
@@ -37,19 +36,48 @@ interface RowDiffItem {
   diffs: CellDiff[];
 }
 
+const SUMMARY_ROW_REGEX = /^(σύνολο|συνολο|γενικό σύνολο|total|grand total|subtotal)$/i;
+
 function parseSheetToRows(ws: XLSX.WorkSheet): { headers: string[]; rows: DataRow[] } {
   const matrix = XLSX.utils.sheet_to_json(ws, { header: 1 }) as unknown[][];
   if (matrix.length < 2) return { headers: [], rows: [] };
-  const headerRow = matrix[0] || [];
-  const headers = headerRow.map((h, i) =>
-    h !== undefined && h !== null && String(h).trim() !== '' ? String(h).trim() : `Στήλη_${i + 1}`
-  );
+
+  // Smart header detection: skip empty or single-cell title rows
+  let headerIdx = 0;
+  const nonEmptyCount = (row: unknown[] | undefined) =>
+    (row || []).filter((c) => c !== undefined && c !== null && String(c).trim() !== '').length;
+  const scanLimit = Math.min(6, matrix.length - 1);
+  for (let i = 0; i < scanLimit; i++) {
+    if (nonEmptyCount(matrix[i]) >= 2) {
+      headerIdx = i;
+      break;
+    }
+    if (nonEmptyCount(matrix[i]) > nonEmptyCount(matrix[headerIdx])) {
+      headerIdx = i;
+    }
+  }
+
+  const headerRow = matrix[headerIdx] || [];
+  const headers: string[] = [];
+  for (let i = 0; i < headerRow.length; i++) {
+    const base =
+      headerRow[i] !== undefined && headerRow[i] !== null && String(headerRow[i]).trim() !== ''
+        ? String(headerRow[i]).trim()
+        : `Στήλη_${i + 1}`;
+    let unique = base;
+    let c = 1;
+    while (headers.includes(unique)) unique = `${base}_${c++}`;
+    headers.push(unique);
+  }
+
   const rows: DataRow[] = [];
-  for (let r = 1; r < matrix.length; r++) {
+  for (let r = headerIdx + 1; r < matrix.length; r++) {
     const rowArr = matrix[r];
     if (!rowArr || !rowArr.some((c) => c !== undefined && c !== null && String(c).trim() !== '')) {
       continue;
     }
+    const firstCell = String(rowArr[0] ?? '').trim();
+    if (SUMMARY_ROW_REGEX.test(firstCell)) continue;
     const obj: DataRow = {};
     headers.forEach((h, idx) => {
       obj[h] = (rowArr[idx] as DataRow[string]) ?? '';
@@ -107,15 +135,27 @@ export const DataDiffView: React.FC<DataDiffViewProps> = ({
     if (!compareDataset || !effectiveKey) return null;
 
     const mapA = new Map<string, DataRow>();
+    const countsA = new Map<string, number>();
+    let duplicateKeyCount = 0;
+
     baseData.forEach((row, idx) => {
-      const k = String(row[effectiveKey] ?? `Γραμμή ${idx + 1}`).trim();
-      mapA.set(k, row);
+      const baseKey = String(row[effectiveKey] ?? `Γραμμή ${idx + 1}`).trim();
+      const seen = countsA.get(baseKey) || 0;
+      countsA.set(baseKey, seen + 1);
+      if (seen > 0) duplicateKeyCount++;
+      const uniqueKey = seen === 0 ? baseKey : `${baseKey} #${seen + 1}`;
+      mapA.set(uniqueKey, row);
     });
 
     const mapB = new Map<string, DataRow>();
+    const countsB = new Map<string, number>();
     compareDataset.rows.forEach((row, idx) => {
-      const k = String(row[effectiveKey] ?? `Γραμμή ${idx + 1}`).trim();
-      mapB.set(k, row);
+      const baseKey = String(row[effectiveKey] ?? `Γραμμή ${idx + 1}`).trim();
+      const seen = countsB.get(baseKey) || 0;
+      countsB.set(baseKey, seen + 1);
+      if (seen > 0) duplicateKeyCount++;
+      const uniqueKey = seen === 0 ? baseKey : `${baseKey} #${seen + 1}`;
+      mapB.set(uniqueKey, row);
     });
 
     const items: RowDiffItem[] = [];
@@ -180,7 +220,7 @@ export const DataDiffView: React.FC<DataDiffViewProps> = ({
       }
     }
 
-    return { items, added, removed, changed, unchanged };
+    return { items, added, removed, changed, unchanged, duplicateKeyCount };
   }, [baseData, compareDataset, commonHeaders, effectiveKey]);
 
   const handleUploadCompare = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -209,7 +249,7 @@ export const DataDiffView: React.FC<DataDiffViewProps> = ({
     reader.readAsArrayBuffer(file);
   };
 
-  const handleExportDiff = () => {
+  const handleExportDiff = async () => {
     if (!diffResults || !compareDataset) return;
     const flatRows: Record<string, string | number>[] = [];
     for (const item of diffResults.items) {
@@ -240,6 +280,7 @@ export const DataDiffView: React.FC<DataDiffViewProps> = ({
         });
       }
     }
+    const { exportDiffReportExcel } = await import('../lib/exporters');
     exportDiffReportExcel(flatRows, `${baseFileName}_${baseSheetName}`, compareDataset.label);
   };
 
@@ -369,6 +410,12 @@ export const DataDiffView: React.FC<DataDiffViewProps> = ({
         </div>
 
         {uploadErr && <p className="text-xs text-red-600 font-medium">{uploadErr}</p>}
+
+        {diffResults && diffResults.duplicateKeyCount > 0 && (
+          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Σημείωση: Εντοπίστηκαν {diffResults.duplicateKeyCount} επαναλαμβανόμενες τιμές στη στήλη «{effectiveKey}» — αριθμήθηκαν αυτόματα (#2, #3...) ώστε να μη χαθεί καμία γραμμή.
+          </p>
+        )}
 
         {/* KPI Summary */}
         {diffResults && compareDataset && (

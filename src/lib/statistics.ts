@@ -5,6 +5,7 @@ import {
   CleaningStats,
   DataRow,
   FullStats,
+  RegressionResult,
 } from '../types';
 
 export type NumberLocale = 'eu' | 'us' | 'auto';
@@ -744,4 +745,116 @@ export const buildLocalStatsSummaryForAI = (data: DataRow[], headers: string[]) 
       topValues,
     };
   });
+};
+
+// Complementary error function approximation for p-value estimation
+function erfcApprox(x: number): number {
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.5 * z);
+  const ans =
+    t *
+    Math.exp(
+      -z * z -
+        1.26551223 +
+        t *
+          (1.00002368 +
+            t *
+              (0.37409196 +
+                t *
+                  (0.09678418 +
+                    t *
+                      (-0.18628806 +
+                        t *
+                          (0.27886807 +
+                            t *
+                              (-1.13520398 +
+                                t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))))
+    );
+  return x >= 0 ? ans : 2 - ans;
+}
+
+export const calculateRegressionAndForecast = (
+  data: DataRow[],
+  xCol: string,
+  yCol: string,
+  forecastSteps = 3
+): RegressionResult | null => {
+  const pairs: { x: number; y: number }[] = [];
+  const useIndex = xCol === '__INDEX__';
+
+  data.forEach((row, idx) => {
+    const y = parseNumberSafely(row[yCol]);
+    const x = useIndex ? idx + 1 : parseNumberSafely(row[xCol]);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      pairs.push({ x, y });
+    }
+  });
+
+  const n = pairs.length;
+  if (n < 3) return null;
+
+  const meanX = pairs.reduce((s, p) => s + p.x, 0) / n;
+  const meanY = pairs.reduce((s, p) => s + p.y, 0) / n;
+
+  let ssX = 0;
+  let ssY = 0;
+  let covXY = 0;
+  for (const p of pairs) {
+    const dx = p.x - meanX;
+    const dy = p.y - meanY;
+    ssX += dx * dx;
+    ssY += dy * dy;
+    covXY += dx * dy;
+  }
+
+  if (ssX === 0) return null;
+  const slope = covXY / ssX;
+  const intercept = meanY - slope * meanX;
+  const denom = Math.sqrt(ssX * ssY);
+  const r = denom === 0 ? 0 : covXY / denom;
+  const rSquared = r * r;
+
+  // Approximate two-tailed p-value from t = r * sqrt((n-2)/(1-r^2))
+  let pValue: number | null = null;
+  if (n > 2) {
+    if (Math.abs(r) >= 0.999999) {
+      pValue = 0;
+    } else {
+      const df = n - 2;
+      const tStat = Math.abs(r) * Math.sqrt(df / (1 - rSquared));
+      // Normal-corrected Student-t approximation (accurate for df >= 3)
+      const zApprox = tStat * (1 - 1 / (4 * df)) / Math.sqrt(1 + (tStat * tStat) / (2 * df));
+      pValue = Math.min(1, Math.max(0, erfcApprox(zApprox / Math.SQRT2)));
+    }
+  }
+
+  const sortedX = [...pairs].map((p) => p.x).sort((a, b) => a - b);
+  const maxX = sortedX[sortedX.length - 1];
+  const avgStep =
+    useIndex
+      ? 1
+      : sortedX.length >= 2
+        ? Math.max(1e-6, (maxX - sortedX[0]) / (sortedX.length - 1))
+        : 1;
+
+  const forecasts: { step: number; x: number; predictedY: number }[] = [];
+  for (let s = 1; s <= forecastSteps; s++) {
+    const nextX = Number((maxX + avgStep * s).toFixed(2));
+    const predictedY = Number((slope * nextX + intercept).toFixed(3));
+    forecasts.push({ step: s, x: nextX, predictedY });
+  }
+
+  const sign = intercept >= 0 ? '+' : '-';
+  const equation = `y = ${slope.toFixed(4)}x ${sign} ${Math.abs(intercept).toFixed(4)}`;
+
+  return {
+    slope,
+    intercept,
+    r,
+    rSquared,
+    pValue,
+    n,
+    equation,
+    forecasts,
+  };
 };

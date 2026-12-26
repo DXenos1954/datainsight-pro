@@ -103,6 +103,7 @@ async function getVivaAccessToken(): Promise<string> {
 
 async function createVivaCheckoutOrder(params: {
   planId: PlanId;
+  amountEur: number;
   userEmail: string;
   userName: string;
   paymentId: string;
@@ -113,7 +114,7 @@ async function createVivaCheckoutOrder(params: {
   const plan = PLANS[params.planId];
 
   const orderBody = {
-    amount: Math.round(plan.priceEur * 100),
+    amount: Math.round(params.amountEur * 100),
     customerTrns: `DataInsight Pro — ${plan.name}`,
     customer: {
       email: params.userEmail,
@@ -189,6 +190,7 @@ async function verifyVivaTransactionServerSide(transactionId: string): Promise<{
 
 async function createStripeCheckoutSession(params: {
   planId: PlanId;
+  amountEur: number;
   userId: string;
   userEmail: string;
   paymentId: string;
@@ -205,7 +207,7 @@ async function createStripeCheckoutSession(params: {
   body.set('cancel_url', `${params.baseUrl}/?payment=cancelled`);
   body.set('line_items[0][quantity]', '1');
   body.set('line_items[0][price_data][currency]', 'eur');
-  body.set('line_items[0][price_data][unit_amount]', String(Math.round(plan.priceEur * 100)));
+  body.set('line_items[0][price_data][unit_amount]', String(Math.round(params.amountEur * 100)));
   body.set('line_items[0][price_data][product_data][name]', `DataInsight Pro — ${plan.name}`);
   body.set('line_items[0][price_data][product_data][description]', plan.description);
   if (isSubscription) {
@@ -248,6 +250,13 @@ function verifyStripeWebhookSignature(
   const timestamp = parts.t;
   const v1 = parts.v1;
   if (!timestamp || !v1) return false;
+
+  // Replay-attack protection: reject webhook signatures older/newer than 5 minutes
+  const tsSeconds = Number(timestamp);
+  if (!Number.isFinite(tsSeconds) || Math.abs(Math.floor(Date.now() / 1000) - tsSeconds) > 300) {
+    return false;
+  }
+
   const signedPayload = `${timestamp}.${rawBody.toString('utf-8')}`;
   const expected = crypto
     .createHmac('sha256', webhookSecret)
@@ -265,10 +274,14 @@ export function registerStripeWebhookRoute(app: Express): void {
     async (req: Request, res: Response) => {
       try {
         const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+        if (!webhookSecret) {
+          res.status(503).json({ error: 'STRIPE_WEBHOOK_SECRET is not configured' });
+          return;
+        }
         const sigHeader = String(req.headers['stripe-signature'] || '');
         const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''));
 
-        if (webhookSecret && !verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
+        if (!verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
           res.status(400).json({ error: 'Invalid Stripe signature' });
           return;
         }
@@ -278,6 +291,7 @@ export function registerStripeWebhookRoute(app: Express): void {
           data?: {
             object?: {
               id?: string;
+              customer_email?: string;
               metadata?: { userId?: string; planId?: string; paymentId?: string };
             };
           };
@@ -301,7 +315,28 @@ export function registerStripeWebhookRoute(app: Express): void {
                   'payment',
                   `Επιβεβαιωμένη πληρωμή Stripe (${existing.planName} — €${existing.amountEur})`
                 );
+                void sendPaymentApprovedEmail(
+                  existing.userEmail,
+                  existing.userName,
+                  existing.planName,
+                  existing.amountEur
+                );
               }
+            }
+          }
+        } else if (event.type === 'invoice.paid') {
+          // Recurring monthly subscription renewal
+          const email = event.data?.object?.customer_email;
+          if (email) {
+            const user = await db.findUserByEmail(email);
+            if (user && user.plan === 'pro_monthly') {
+              await db.grantPlanToUser(user.id, 'pro_monthly');
+              await db.addLog(
+                user.id,
+                user.email,
+                'payment',
+                'Αυτόματη μηνιαία ανανέωση Pro Monthly (Stripe invoice.paid)'
+              );
             }
           }
         }
@@ -674,15 +709,16 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           (orderCode ? await db.findPaymentByProviderRef(orderCode) : null);
 
         if (existing && existing.status !== 'paid') {
-          // Verify paid amount matches expected plan price (in EUR or cents depending on Viva response)
-          if (
-            typeof check.amount === 'number' &&
-            check.amount < existing.amountEur - 0.01 &&
-            check.amount < Math.round(existing.amountEur * 100)
-          ) {
-            console.warn(`[Viva Webhook] Amount mismatch for ${existing.id}: got ${check.amount}`);
-            res.status(400).json({ error: 'Amount mismatch' });
-            return;
+          // Strict amount verification: exact match in EUR or cents
+          if (typeof check.amount === 'number') {
+            const matchesEur = Math.abs(check.amount - existing.amountEur) <= 0.02;
+            const matchesCents =
+              Math.abs(check.amount - Math.round(existing.amountEur * 100)) <= 2;
+            if (!matchesEur && !matchesCents) {
+              console.warn(`[Viva Webhook] Amount mismatch for ${existing.id}: got ${check.amount}`);
+              res.status(400).json({ error: 'Amount mismatch' });
+              return;
+            }
           }
 
           await db.updatePaymentStatus(
@@ -712,9 +748,151 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     }
   });
 
+  // Immediate server-side verification when Viva redirects user back (?t=...&s=...)
+  app.post('/api/billing/viva-confirm', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const txId = typeof req.body?.transactionId === 'string' ? req.body.transactionId.trim() : '';
+      const orderCode = typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim() : '';
+      if (!isVivaConfigured() || !txId) {
+        res.status(400).json({ error: 'Μη έγκυρη επιβεβαίωση συναλλαγής Viva.com.' });
+        return;
+      }
+
+      const check = await verifyVivaTransactionServerSide(txId);
+      if (!check.verified) {
+        res.status(402).json({ error: 'Η πληρωμή δεν έχει επιβεβαιωθεί ακόμα από τη Viva.com.' });
+        return;
+      }
+
+      const existing =
+        (check.merchantTrns ? await db.findPaymentById(check.merchantTrns) : null) ||
+        (orderCode ? await db.findPaymentByProviderRef(orderCode) : null) ||
+        (check.orderCode ? await db.findPaymentByProviderRef(check.orderCode) : null);
+
+      if (!existing || existing.userId !== req.user!.id) {
+        res.status(404).json({ error: 'Η παραγγελία πληρωμής δεν βρέθηκε.' });
+        return;
+      }
+
+      let updatedUser = req.user!;
+      if (existing.status !== 'paid') {
+        if (typeof check.amount === 'number') {
+          const matchesEur = Math.abs(check.amount - existing.amountEur) <= 0.02;
+          const matchesCents = Math.abs(check.amount - Math.round(existing.amountEur * 100)) <= 2;
+          if (!matchesEur && !matchesCents) {
+            res.status(400).json({ error: 'Ασυμφωνία ποσού συναλλαγής.' });
+            return;
+          }
+        }
+        await db.updatePaymentStatus(
+          existing.id,
+          'paid',
+          `Επιβεβαιώθηκε άμεσα από Viva.com (Tx: ${txId})`
+        );
+        updatedUser = (await db.grantPlanToUser(existing.userId, existing.planId)) || updatedUser;
+        await db.addLog(
+          existing.userId,
+          existing.userEmail,
+          'payment',
+          `Άμεση επιβεβαίωση Viva.com (${existing.planName} — €${existing.amountEur})`
+        );
+      }
+
+      res.json({
+        ok: true,
+        user: sanitizeUser(updatedUser),
+        message: `Η πληρωμή Viva.com επιβεβαιώθηκε! Το πακέτο ${existing.planName} ενεργοποιήθηκε.`,
+      });
+    } catch (err) {
+      console.error('Error in /api/billing/viva-confirm:', err);
+      res.status(500).json({ error: 'Αποτυχία επιβεβαίωσης συναλλαγής Viva.com.' });
+    }
+  });
+
+  // Coupon validation & direct bonus-credit redemption
+  app.post('/api/billing/validate-coupon', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+      const planId = req.body?.planId;
+      const coupon = await db.findCouponByCode(code);
+      if (!coupon || !coupon.isActive) {
+        res.status(404).json({ error: 'Ο κωδικός κουπονιού δεν είναι έγκυρος ή έχει απενεργοποιηθεί.' });
+        return;
+      }
+      if (coupon.expiresAt && Date.now() > Date.parse(coupon.expiresAt)) {
+        res.status(400).json({ error: 'Ο κωδικός κουπονιού έχει λήξει.' });
+        return;
+      }
+      if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+        res.status(400).json({ error: 'Ο κωδικός κουπονιού έχει φτάσει το μέγιστο όριο χρήσεων.' });
+        return;
+      }
+
+      let discountedPriceEur: number | null = null;
+      if (coupon.type === 'percent' && isValidPlanId(planId) && planId !== 'free') {
+        const base = PLANS[planId].priceEur;
+        discountedPriceEur = Math.max(1, Number((base * (1 - coupon.value / 100)).toFixed(2)));
+      }
+
+      res.json({
+        coupon,
+        discountedPriceEur,
+        message:
+          coupon.type === 'percent'
+            ? `Εφαρμόστηκε έκπτωση ${coupon.value}%!`
+            : `Έγκυρο κουπόνι για +${coupon.value} δωρεάν μονάδες AI!`,
+      });
+    } catch (err) {
+      console.error('Error in /api/billing/validate-coupon:', err);
+      res.status(500).json({ error: 'Σφάλμα ελέγχου κουπονιού.' });
+    }
+  });
+
+  app.post('/api/billing/redeem-coupon', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+      const coupon = await db.findCouponByCode(code);
+      if (!coupon || !coupon.isActive) {
+        res.status(404).json({ error: 'Μη έγκυρος κωδικός κουπονιού.' });
+        return;
+      }
+      if (coupon.type !== 'credits') {
+        res.status(400).json({ error: 'Αυτό το κουπόνι παρέχει έκπτωση κατά την πληρωμή πακέτου.' });
+        return;
+      }
+      if (coupon.expiresAt && Date.now() > Date.parse(coupon.expiresAt)) {
+        res.status(400).json({ error: 'Το κουπόνι έχει λήξει.' });
+        return;
+      }
+      if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+        res.status(400).json({ error: 'Το κουπόνι έχει εξαντληθεί.' });
+        return;
+      }
+
+      const user = req.user!;
+      const nextCredits = user.credits < 0 ? -1 : user.credits + Math.floor(coupon.value);
+      const updatedUser = (await db.updateUser(user.id, { credits: nextCredits })) || user;
+      await db.updateCoupon(coupon.id, { usedCount: coupon.usedCount + 1 });
+      await db.addLog(
+        user.id,
+        user.email,
+        'coupon_redeem',
+        `Εξαργύρωση κουπονιού ${coupon.code} (+${coupon.value} μονάδες AI)`
+      );
+
+      res.json({
+        user: sanitizeUser(updatedUser),
+        message: `Προστέθηκαν +${coupon.value} δωρεάν μονάδες AI στον λογαριασμό σας!`,
+      });
+    } catch (err) {
+      console.error('Error in /api/billing/redeem-coupon:', err);
+      res.status(500).json({ error: 'Αποτυχία εξαργύρωσης κουπονιού.' });
+    }
+  });
+
   app.post('/api/billing/checkout', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
-      const { planId, method, referenceNote, invoiceDetails } = req.body ?? {};
+      const { planId, method, referenceNote, invoiceDetails, couponCode } = req.body ?? {};
       const cleanInvoice = sanitizeInvoiceDetails(invoiceDetails);
       if (!isValidPlanId(planId) || planId === 'free') {
         res.status(400).json({ error: 'Επιλέξτε ένα έγκυρο πακέτο πληρωμής.' });
@@ -722,6 +900,23 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
       }
 
       const plan = PLANS[planId];
+      let finalAmountEur = plan.priceEur;
+      let appliedCouponNote = '';
+
+      if (typeof couponCode === 'string' && couponCode.trim()) {
+        const coupon = await db.findCouponByCode(couponCode);
+        if (
+          coupon &&
+          coupon.isActive &&
+          coupon.type === 'percent' &&
+          (!coupon.expiresAt || Date.now() <= Date.parse(coupon.expiresAt)) &&
+          (coupon.maxUses === 0 || coupon.usedCount < coupon.maxUses)
+        ) {
+          finalAmountEur = Math.max(1, Number((plan.priceEur * (1 - coupon.value / 100)).toFixed(2)));
+          appliedCouponNote = ` [Κουπόνι ${coupon.code}: -${coupon.value}%]`;
+          await db.updateCoupon(coupon.id, { usedCount: coupon.usedCount + 1 });
+        }
+      }
       const user = req.user!;
       const settings = await db.getPaymentSettings();
       const now = new Date().toISOString();
@@ -749,6 +944,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
         const order = await createVivaCheckoutOrder({
           planId,
+          amountEur: finalAmountEur,
           userEmail: user.email,
           userName: user.name,
           paymentId,
@@ -761,13 +957,13 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           userName: user.name,
           planId,
           planName: plan.name,
-          amountEur: plan.priceEur,
+          amountEur: finalAmountEur,
           currency: 'EUR',
           billingType: plan.billingType === 'monthly' ? 'monthly' : 'one_time',
           provider: 'viva',
           providerRef: order.orderCode,
           status: 'pending',
-          note: 'Viva.com Smart Checkout (Κάρτα / Αυτόματο IRIS)',
+          note: `Viva.com Smart Checkout (Κάρτα / Αυτόματο IRIS)${appliedCouponNote}`,
           invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
@@ -796,6 +992,7 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
 
         const session = await createStripeCheckoutSession({
           planId,
+          amountEur: finalAmountEur,
           userId: user.id,
           userEmail: user.email,
           paymentId,
@@ -809,13 +1006,13 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           userName: user.name,
           planId,
           planName: plan.name,
-          amountEur: plan.priceEur,
+          amountEur: finalAmountEur,
           currency: 'EUR',
           billingType: plan.billingType === 'monthly' ? 'monthly' : 'one_time',
           provider: 'stripe',
           providerRef: session.id,
           status: 'pending',
-          note: 'Stripe Checkout σε εξέλιξη',
+          note: `Stripe Checkout σε εξέλιξη${appliedCouponNote}`,
           invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
@@ -850,13 +1047,13 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           userName: user.name,
           planId,
           planName: plan.name,
-          amountEur: plan.priceEur,
+          amountEur: finalAmountEur,
           currency: 'EUR',
           billingType: plan.billingType === 'monthly' ? 'monthly' : 'one_time',
           provider: 'iris',
           providerRef: shortCode,
           status: 'pending',
-          note: cleanNote,
+          note: `${cleanNote}${appliedCouponNote}`,
           invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
@@ -905,13 +1102,13 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
           userName: user.name,
           planId,
           planName: plan.name,
-          amountEur: plan.priceEur,
+          amountEur: finalAmountEur,
           currency: 'EUR',
           billingType: plan.billingType === 'monthly' ? 'monthly' : 'one_time',
           provider: 'web_banking',
           providerRef: shortCode,
           status: 'pending',
-          note: cleanNote,
+          note: `${cleanNote}${appliedCouponNote}`,
           invoiceDetails: cleanInvoice,
           createdAt: now,
           updatedAt: now,
@@ -955,13 +1152,13 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
         userName: user.name,
         planId,
         planName: plan.name,
-        amountEur: plan.priceEur,
+        amountEur: finalAmountEur,
         currency: 'EUR',
         billingType: plan.billingType === 'monthly' ? 'monthly' : 'one_time',
         provider: 'demo',
         providerRef: `DEMO-${shortCode}`,
         status: 'paid',
-        note: 'Δοκιμαστική άμεση ενεργοποίηση (Sandbox)',
+        note: `Δοκιμαστική άμεση ενεργοποίηση (Sandbox)${appliedCouponNote}`,
         invoiceDetails: cleanInvoice,
         createdAt: now,
         updatedAt: now,
@@ -1093,6 +1290,165 @@ export function registerPlatformRoutes(app: Express, modelName: string): void {
     } catch (err) {
       console.error('Error in /api/admin/users:', err);
       res.status(500).json({ error: 'Αποτυχία φόρτωσης χρηστών.' });
+    }
+  });
+
+  app.post('/api/admin/users', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { name, email, password, role, plan, credits } = req.body ?? {};
+      const cleanName = typeof name === 'string' ? name.trim() : '';
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const cleanPassword = typeof password === 'string' ? password : '';
+
+      if (cleanName.length < 2) {
+        res.status(400).json({ error: 'Εισάγετε ονοματεπώνυμο (τουλάχιστον 2 χαρακτήρες).' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        res.status(400).json({ error: 'Εισάγετε έγκυρο email.' });
+        return;
+      }
+      if (cleanPassword.length < 6) {
+        res.status(400).json({ error: 'Ο κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.' });
+        return;
+      }
+      const existing = await db.findUserByEmail(cleanEmail);
+      if (existing) {
+        res.status(409).json({ error: 'Υπάρχει ήδη χρήστης με αυτό το email.' });
+        return;
+      }
+
+      const validPlan: PlanId = isValidPlanId(plan) ? plan : 'free';
+      const validRole: UserRole = role === 'admin' ? 'admin' : 'user';
+      const planDef = PLANS[validPlan];
+      const finalCredits =
+        typeof credits === 'number' && Number.isFinite(credits)
+          ? Math.floor(credits)
+          : validRole === 'admin' || validPlan === 'pro_monthly'
+            ? -1
+            : planDef.credits;
+      const now = new Date().toISOString();
+      const expiresAt =
+        validPlan === 'pro_monthly'
+          ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+
+      const created = await db.createUser({
+        id: `usr_${crypto.randomUUID().slice(0, 12)}`,
+        email: cleanEmail,
+        name: cleanName,
+        passwordHash: hashPassword(cleanPassword),
+        role: validRole,
+        plan: validPlan,
+        credits: finalCredits,
+        subscriptionStatus: validPlan === 'free' ? 'inactive' : 'active',
+        subscriptionExpiresAt: expiresAt,
+        isActive: true,
+        createdAt: now,
+        lastLoginAt: null,
+      });
+
+      await db.addLog(
+        req.user!.id,
+        req.user!.email,
+        'admin_action',
+        `Δημιουργία χρήστη ${created.email} (Πλάνο: ${validPlan}, Ρόλος: ${validRole})`
+      );
+      res.status(201).json({ user: sanitizeUser(created) });
+    } catch (err) {
+      console.error('Error in POST /api/admin/users:', err);
+      res.status(500).json({ error: 'Αποτυχία δημιουργίας χρήστη.' });
+    }
+  });
+
+  // Admin Coupons CRUD
+  app.get('/api/admin/coupons', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    try {
+      const coupons = await db.listCoupons();
+      res.json({ coupons });
+    } catch (err) {
+      console.error('Error in GET /api/admin/coupons:', err);
+      res.status(500).json({ error: 'Αποτυχία φόρτωσης κουπονιών.' });
+    }
+  });
+
+  app.post('/api/admin/coupons', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { code, type, value, maxUses, expiresAt } = req.body ?? {};
+      const cleanCode =
+        typeof code === 'string' ? code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') : '';
+      if (cleanCode.length < 3 || cleanCode.length > 24) {
+        res.status(400).json({ error: 'Ο κωδικός κουπονιού πρέπει να έχει 3–24 χαρακτήρες (A-Z, 0-9).' });
+        return;
+      }
+      if (type !== 'percent' && type !== 'credits') {
+        res.status(400).json({ error: 'Επιλέξτε τύπο κουπονιού (percent ή credits).' });
+        return;
+      }
+      const numVal = Number(value);
+      if (!Number.isFinite(numVal) || numVal <= 0 || (type === 'percent' && numVal > 95)) {
+        res.status(400).json({
+          error: type === 'percent' ? 'Η έκπτωση πρέπει να είναι 1–95%.' : 'Οι μονάδες πρέπει να είναι > 0.',
+        });
+        return;
+      }
+      const existing = await db.findCouponByCode(cleanCode);
+      if (existing) {
+        res.status(409).json({ error: 'Υπάρχει ήδη κουπόνι με αυτόν τον κωδικό.' });
+        return;
+      }
+
+      const created = await db.createCoupon({
+        id: `cpn_${crypto.randomUUID().slice(0, 10)}`,
+        code: cleanCode,
+        type,
+        value: Math.round(numVal),
+        maxUses: Math.max(0, Math.floor(Number(maxUses) || 0)),
+        usedCount: 0,
+        expiresAt: typeof expiresAt === 'string' && expiresAt.trim() ? expiresAt.trim() : null,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      });
+      await db.addLog(
+        req.user!.id,
+        req.user!.email,
+        'admin_action',
+        `Δημιουργία κουπονιού ${created.code} (${created.type}: ${created.value})`
+      );
+      res.status(201).json({ coupon: created });
+    } catch (err) {
+      console.error('Error in POST /api/admin/coupons:', err);
+      res.status(500).json({ error: 'Αποτυχία δημιουργίας κουπονιού.' });
+    }
+  });
+
+  app.patch('/api/admin/coupons/:id', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const updated = await db.updateCoupon(req.params.id, {
+        isActive: typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Το κουπόνι δεν βρέθηκε.' });
+        return;
+      }
+      res.json({ coupon: updated });
+    } catch (err) {
+      console.error('Error in PATCH /api/admin/coupons/:id:', err);
+      res.status(500).json({ error: 'Αποτυχία ενημέρωσης κουπονιού.' });
+    }
+  });
+
+  app.delete('/api/admin/coupons/:id', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const ok = await db.deleteCoupon(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Το κουπόνι δεν βρέθηκε.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Error in DELETE /api/admin/coupons/:id:', err);
+      res.status(500).json({ error: 'Αποτυχία διαγραφής κουπονιού.' });
     }
   });
 

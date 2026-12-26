@@ -242,6 +242,31 @@ export interface SavedAnalysis {
   createdAt: string;
 }
 
+export type CouponType = 'percent' | 'credits';
+
+export interface CouponRecord {
+  id: string;
+  code: string;
+  type: CouponType;
+  value: number; // % off (1-95) or bonus AI credits
+  maxUses: number; // 0 = unlimited
+  usedCount: number;
+  expiresAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface RegressionResult {
+  slope: number;
+  intercept: number;
+  r: number;
+  rSquared: number;
+  pValue: number | null;
+  n: number;
+  equation: string;
+  forecasts: { step: number; x: number; predictedY: number }[];
+}
+
 export interface AdminOverview {
   totalUsers: number;
   activeUsers: number;

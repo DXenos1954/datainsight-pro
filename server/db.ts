@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { Pool } from 'pg';
 import {
   ActivityLogEntry,
+  CouponRecord,
   InvoiceDetails,
   PaymentProvider,
   PaymentRecord,
@@ -39,6 +40,7 @@ interface LocalDbSchema {
   logs: ActivityLogEntry[];
   savedAnalyses?: SavedAnalysis[];
   passwordResets?: PasswordResetRecord[];
+  coupons?: CouponRecord[];
   paymentSettings?: PaymentSettings;
 }
 
@@ -199,6 +201,18 @@ class HybridDatabase {
         email TEXT NOT NULL,
         expires_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS coupons (
+        id TEXT PRIMARY KEY,
+        code TEXT UNIQUE NOT NULL,
+        type TEXT NOT NULL,
+        value DOUBLE PRECISION NOT NULL,
+        max_uses INTEGER NOT NULL DEFAULT 0,
+        used_count INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -216,6 +230,7 @@ class HybridDatabase {
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           savedAnalyses: Array.isArray(parsed.savedAnalyses) ? parsed.savedAnalyses : [],
           passwordResets: Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [],
+          coupons: Array.isArray(parsed.coupons) ? parsed.coupons : [],
           paymentSettings: parsed.paymentSettings
             ? { ...getDefaultPaymentSettings(), ...parsed.paymentSettings }
             : getDefaultPaymentSettings(),
@@ -227,6 +242,7 @@ class HybridDatabase {
           logs: [],
           savedAnalyses: [],
           passwordResets: [],
+          coupons: [],
           paymentSettings: getDefaultPaymentSettings(),
         };
         this.saveLocalDb();
@@ -802,6 +818,109 @@ class HybridDatabase {
     this.saveLocalDb();
     if (now > Date.parse(match.expiresAt)) return null;
     return match.userId;
+  }
+
+  public async listCoupons(): Promise<CouponRecord[]> {
+    if (this.pool) {
+      const res = await this.pool.query('SELECT * FROM coupons ORDER BY created_at DESC');
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        code: String(r.code),
+        type: r.type as CouponRecord['type'],
+        value: Number(r.value),
+        maxUses: Number(r.max_uses),
+        usedCount: Number(r.used_count),
+        expiresAt: r.expires_at ? String(r.expires_at) : null,
+        isActive: Boolean(r.is_active),
+        createdAt: String(r.created_at),
+      }));
+    }
+    return [...(this.localCache.coupons || [])].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  }
+
+  public async findCouponByCode(code: string): Promise<CouponRecord | null> {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return null;
+    if (this.pool) {
+      const res = await this.pool.query('SELECT * FROM coupons WHERE code = $1 LIMIT 1', [clean]);
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: String(r.id),
+        code: String(r.code),
+        type: r.type as CouponRecord['type'],
+        value: Number(r.value),
+        maxUses: Number(r.max_uses),
+        usedCount: Number(r.used_count),
+        expiresAt: r.expires_at ? String(r.expires_at) : null,
+        isActive: Boolean(r.is_active),
+        createdAt: String(r.created_at),
+      };
+    }
+    return (this.localCache.coupons || []).find((c) => c.code.toUpperCase() === clean) || null;
+  }
+
+  public async createCoupon(coupon: CouponRecord): Promise<CouponRecord> {
+    const normalized = { ...coupon, code: coupon.code.trim().toUpperCase() };
+    if (this.pool) {
+      await this.pool.query(
+        `INSERT INTO coupons (id, code, type, value, max_uses, used_count, expires_at, is_active, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          normalized.id,
+          normalized.code,
+          normalized.type,
+          normalized.value,
+          normalized.maxUses,
+          normalized.usedCount,
+          normalized.expiresAt,
+          normalized.isActive,
+          normalized.createdAt,
+        ]
+      );
+      return normalized;
+    }
+    this.localCache.coupons = this.localCache.coupons || [];
+    this.localCache.coupons.unshift(normalized);
+    this.saveLocalDb();
+    return normalized;
+  }
+
+  public async updateCoupon(
+    id: string,
+    updates: Partial<Pick<CouponRecord, 'isActive' | 'usedCount' | 'maxUses' | 'expiresAt'>>
+  ): Promise<CouponRecord | null> {
+    const list = await this.listCoupons();
+    const existing = list.find((c) => c.id === id);
+    if (!existing) return null;
+    const merged: CouponRecord = { ...existing, ...updates };
+    if (this.pool) {
+      await this.pool.query(
+        'UPDATE coupons SET is_active = $1, used_count = $2, max_uses = $3, expires_at = $4 WHERE id = $5',
+        [merged.isActive, merged.usedCount, merged.maxUses, merged.expiresAt, id]
+      );
+      return merged;
+    }
+    this.localCache.coupons = (this.localCache.coupons || []).map((c) => (c.id === id ? merged : c));
+    this.saveLocalDb();
+    return merged;
+  }
+
+  public async deleteCoupon(id: string): Promise<boolean> {
+    if (this.pool) {
+      const res = await this.pool.query('DELETE FROM coupons WHERE id = $1', [id]);
+      return (res.rowCount || 0) > 0;
+    }
+    const list = this.localCache.coupons || [];
+    const before = list.length;
+    this.localCache.coupons = list.filter((c) => c.id !== id);
+    if (this.localCache.coupons.length !== before) {
+      this.saveLocalDb();
+      return true;
+    }
+    return false;
   }
 
   public async listLogs(limit = 100): Promise<ActivityLogEntry[]> {

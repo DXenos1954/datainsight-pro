@@ -15,7 +15,14 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { ChartSuggestion, DataInsight, DataRow, ValidationReport } from '../types';
+import {
+  ChartSuggestion,
+  DataInsight,
+  DataRow,
+  PaymentRecord,
+  UserProfile,
+  ValidationReport,
+} from '../types';
 import {
   calculateCorrelationMatrix,
   calculateFullStats,
@@ -880,7 +887,9 @@ export async function exportReportElementToPDF(
     element.style.width = '1024px';
     element.style.zIndex = '-1';
 
-    await new Promise((r) => setTimeout(r, 150));
+    // Wait for layout & ResizeObserver (Recharts) to fully paint without animations
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => setTimeout(r, 450));
 
     const dataUrl = await toPng(element, {
       backgroundColor: '#ffffff',
@@ -940,4 +949,73 @@ export function exportDiffReportExcel(
     wb,
     `Diff_${baseFileName(baseLabel)}_vs_${baseFileName(compareLabel)}.xlsx`
   );
+}
+
+export function exportAdminAccountingExcel(
+  payments: PaymentRecord[],
+  users: UserProfile[]
+) {
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Payments & Invoices
+  const paymentRows = payments.map((p) => ({
+    Ημερομηνία: new Date(p.createdAt).toLocaleString('el-GR'),
+    Κωδικός: p.providerRef,
+    Πελάτης: p.userName,
+    Email: p.userEmail,
+    Πακέτο: p.planName,
+    Τύπος: p.billingType === 'monthly' ? 'Μηνιαία Συνδρομή' : 'Εφάπαξ',
+    'Ποσό (€)': p.amountEur,
+    Μέθοδος: p.provider.toUpperCase(),
+    Κατάσταση: p.status,
+    Επωνυμία: p.invoiceDetails?.companyName || '',
+    ΑΦΜ: p.invoiceDetails?.vatNumber || '',
+    ΔΟΥ: p.invoiceDetails?.taxOffice || '',
+    Διεύθυνση: p.invoiceDetails?.address || '',
+    Σημείωση: p.note || '',
+  }));
+  const wsPay = XLSX.utils.json_to_sheet(
+    paymentRows.length > 0 ? paymentRows : [{ Μήνυμα: 'Δεν υπάρχουν καταχωρημένες πληρωμές.' }]
+  );
+  XLSX.utils.book_append_sheet(wb, wsPay, 'Πληρωμές_Τιμολόγια');
+
+  // Sheet 2: Monthly Revenue Summary (paid only)
+  const monthlyMap = new Map<string, { count: number; total: number }>();
+  for (const p of payments) {
+    if (p.status !== 'paid') continue;
+    const d = new Date(p.createdAt);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const cur = monthlyMap.get(key) || { count: 0, total: 0 };
+    cur.count += 1;
+    cur.total += p.amountEur;
+    monthlyMap.set(key, cur);
+  }
+  const monthlyRows = Array.from(monthlyMap.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([month, v]) => ({
+      Μήνας: month,
+      'Πλήθος Πληρωμών': v.count,
+      'Συνολικά Έσοδα (€)': Number(v.total.toFixed(2)),
+    }));
+  const wsRev = XLSX.utils.json_to_sheet(
+    monthlyRows.length > 0 ? monthlyRows : [{ Μήνυμα: 'Δεν υπάρχουν ολοκληρωμένες πληρωμές.' }]
+  );
+  XLSX.utils.book_append_sheet(wb, wsRev, 'Μηνιαία_Έσοδα');
+
+  // Sheet 3: Users
+  const userRows = users.map((u) => ({
+    Ονοματεπώνυμο: u.name,
+    Email: u.email,
+    Ρόλος: u.role,
+    Πλάνο: u.plan,
+    'Μονάδες AI': u.credits < 0 ? 'Απεριόριστες' : u.credits,
+    Κατάσταση: u.isActive ? 'Ενεργός' : 'Σε αναστολή',
+    Εγγραφή: new Date(u.createdAt).toLocaleDateString('el-GR'),
+    'Τελευταία Είσοδος': u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('el-GR') : '—',
+  }));
+  const wsUsers = XLSX.utils.json_to_sheet(userRows);
+  XLSX.utils.book_append_sheet(wb, wsUsers, 'Χρήστες');
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `DataInsightPro_Accounting_${dateTag}.xlsx`);
 }

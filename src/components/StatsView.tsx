@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, Grid3X3, Layout, ArrowRight } from 'lucide-react';
+import { FileSpreadsheet, Grid3X3, Layout, ArrowRight, TrendingUp } from 'lucide-react';
 import { DataRow } from '../types';
 import {
   calculateCorrelationMatrix,
   calculateFullStats,
+  calculateRegressionAndForecast,
   getColumnStatsForDataset,
   parseNumberSafely,
 } from '../lib/statistics';
@@ -17,7 +18,7 @@ interface StatsViewProps {
   onExportExcel: (referenceColumn: string) => void;
 }
 
-type StatsSubMode = 'vertical' | 'horizontal' | 'correlation';
+type StatsSubMode = 'vertical' | 'horizontal' | 'correlation' | 'forecast';
 
 const VERTICAL_PARAMS = [
   { label: 'Μέση Τιμή (Mean)', key: 'mean' },
@@ -50,12 +51,25 @@ export const StatsView: React.FC<StatsViewProps> = ({
 }) => {
   const [mode, setMode] = useState<StatsSubMode>('vertical');
   const [referenceColumn, setReferenceColumn] = useState<string>(numericHeaders[0] || '');
+  const [horizontalLimit, setHorizontalLimit] = useState<number>(150);
+  const [forecastX, setForecastX] = useState<string>('__INDEX__');
+  const [forecastY, setForecastY] = useState<string>(numericHeaders[0] || '');
+  const [customXInput, setCustomXInput] = useState<string>('');
 
   useEffect(() => {
-    if (numericHeaders.length > 0 && !numericHeaders.includes(referenceColumn)) {
-      setReferenceColumn(numericHeaders[0]);
+    if (numericHeaders.length > 0) {
+      if (!numericHeaders.includes(referenceColumn)) setReferenceColumn(numericHeaders[0]);
+      if (!numericHeaders.includes(forecastY)) setForecastY(numericHeaders[0]);
+      if (forecastX !== '__INDEX__' && !numericHeaders.includes(forecastX)) {
+        setForecastX('__INDEX__');
+      }
     }
-  }, [numericHeaders, referenceColumn]);
+  }, [numericHeaders, referenceColumn, forecastX, forecastY]);
+
+  const regressionResult = useMemo(() => {
+    if (!forecastY || !numericHeaders.includes(forecastY)) return null;
+    return calculateRegressionAndForecast(data, forecastX, forecastY, 3);
+  }, [data, forecastX, forecastY, numericHeaders]);
 
   const verticalStatsMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof getColumnStatsForDataset>> = {};
@@ -128,7 +142,19 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 )}
               >
                 <Grid3X3 className="w-3.5 h-3.5" />
-                Πίνακας Συσχετίσεων
+                Συσχετίσεις
+              </button>
+              <button
+                onClick={() => setMode('forecast')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0',
+                  mode === 'forecast'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                Παλινδρόμηση &amp; Πρόβλεψη
               </button>
             </div>
 
@@ -169,11 +195,27 @@ export const StatsView: React.FC<StatsViewProps> = ({
         )}
 
         {mode === 'horizontal' && (
-          <div className="py-3.5 border-b border-slate-100 text-xs text-slate-600">
-            Οριζόντιος υπολογισμός ανά εγγραφή αποκλειστικά στις αριθμητικές στήλες:{' '}
-            <span className="font-mono font-medium text-slate-800">
-              {numericHeaders.length > 0 ? numericHeaders.join(' · ') : 'Καμία αριθμητική στήλη'}
-            </span>
+          <div className="py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div>
+              Οριζόντιος υπολογισμός ανά εγγραφή στις αριθμητικές στήλες:{' '}
+              <span className="font-mono font-medium text-slate-800">
+                {numericHeaders.length > 0 ? numericHeaders.join(' · ') : 'Καμία αριθμητική στήλη'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500">
+                Εμφάνιση {Math.min(data.length, horizontalLimit === -1 ? data.length : horizontalLimit)} από {data.length}:
+              </span>
+              <select
+                value={horizontalLimit}
+                onChange={(e) => setHorizontalLimit(Number(e.target.value))}
+                className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-medium text-slate-700"
+              >
+                <option value={150}>150 γραμμές</option>
+                <option value={500}>500 γραμμές</option>
+                <option value={-1}>Όλες ({data.length})</option>
+              </select>
+            </div>
           </div>
         )}
 
@@ -265,7 +307,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.slice(0, 150).map((row, idx) => {
+                {(horizontalLimit === -1 ? data : data.slice(0, horizontalLimit)).map((row, idx) => {
                   const nums = numericHeaders
                     .map((h) => parseNumberSafely(row[h]))
                     .filter((v) => Number.isFinite(v));
@@ -378,6 +420,174 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       <span className="w-3 h-3 rounded-xs bg-red-600 inline-block" /> Ισχυρή αρνητική (≤ -0,75)
                     </span>
                   </div>
+                </>
+              )}
+            </div>
+          )}
+          {mode === 'forecast' && (
+            <div className="space-y-5">
+              {numericHeaders.length === 0 ? (
+                <div className="py-16 text-center text-sm text-slate-500">
+                  Απαιτείται τουλάχιστον 1 αριθμητική στήλη για γραμμική παλινδρόμηση και πρόβλεψη.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-600 mb-1">
+                        Ανεξάρτητη Μεταβλητή (X)
+                      </label>
+                      <select
+                        value={forecastX}
+                        onChange={(e) => setForecastX(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-800"
+                      >
+                        <option value="__INDEX__">Σειρά εγγραφής / Χρονική τάση (t = 1, 2, 3…)</option>
+                        {numericHeaders.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 mb-1">
+                        Εξαρτημένη Μεταβλητή / Στόχος (Y)
+                      </label>
+                      <select
+                        value={forecastY}
+                        onChange={(e) => setForecastY(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-800"
+                      >
+                        {numericHeaders.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 mb-1">
+                        Υπολογισμός Πρόβλεψης για Τιμή X
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={customXInput}
+                        onChange={(e) => setCustomXInput(e.target.value)}
+                        placeholder={
+                          regressionResult
+                            ? `π.χ. ${regressionResult.forecasts[0]?.x}`
+                            : 'Εισάγετε X...'
+                        }
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  {regressionResult ? (
+                    <>
+                      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                        <div className="p-4 rounded-xl bg-white border border-slate-200 lg:col-span-2">
+                          <p className="text-xs text-slate-500">Εξίσωση Γραμμικής Παλινδρόμησης</p>
+                          <p className="text-base font-bold font-mono text-blue-700 mt-1">
+                            {regressionResult.equation}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            Βασισμένη σε N = {regressionResult.n} έγκυρες παρατηρήσεις
+                          </p>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-white border border-slate-200">
+                          <p className="text-xs text-slate-500">Συντελεστής R²</p>
+                          <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                            {(regressionResult.rSquared * 100).toFixed(1)}%
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            r = {regressionResult.r.toFixed(3)}
+                          </p>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-white border border-slate-200">
+                          <p className="text-xs text-slate-500">Στατιστική Σημαντικότητα (p)</p>
+                          <p
+                            className={cn(
+                              'text-xl font-bold font-mono mt-1',
+                              regressionResult.pValue !== null && regressionResult.pValue < 0.05
+                                ? 'text-emerald-600'
+                                : 'text-amber-600'
+                            )}
+                          >
+                            {regressionResult.pValue !== null
+                              ? regressionResult.pValue < 0.0001
+                                ? '< 0.0001'
+                                : regressionResult.pValue.toFixed(4)
+                              : '—'}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            {regressionResult.pValue !== null && regressionResult.pValue < 0.05
+                              ? 'Σημαντική (p < 0,05)'
+                              : 'Μη σημαντική (p ≥ 0,05)'}
+                          </p>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200">
+                          <p className="text-xs text-blue-800">Πρόβλεψη για X</p>
+                          <p className="text-xl font-bold font-mono text-blue-900 mt-1">
+                            {customXInput !== '' && Number.isFinite(Number(customXInput))
+                              ? (
+                                  regressionResult.slope * Number(customXInput) +
+                                  regressionResult.intercept
+                                ).toLocaleString('el-GR', { maximumFractionDigits: 2 })
+                              : '—'}
+                          </p>
+                          <p className="text-[11px] text-blue-700 mt-1">
+                            {customXInput !== '' ? `Για X = ${customXInput}` : 'Πληκτρολογήστε X'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-800">
+                          Αυτόματη Πρόβλεψη Επόμενων 3 Βημάτων ({forecastY})
+                        </div>
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="bg-white border-b border-slate-100 text-slate-500">
+                            <tr>
+                              <th className="px-4 py-2.5 font-semibold">Βήμα Πρόβλεψης</th>
+                              <th className="px-4 py-2.5 font-semibold text-right">
+                                {forecastX === '__INDEX__' ? 'Επόμενη Περίοδος (t)' : forecastX}
+                              </th>
+                              <th className="px-4 py-2.5 font-semibold text-right">
+                                Προβλεπόμενη Τιμή ({forecastY})
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {regressionResult.forecasts.map((f) => (
+                              <tr key={f.step} className="hover:bg-slate-50/70">
+                                <td className="px-4 py-2.5 font-medium text-slate-800">
+                                  Πρόβλεψη +{f.step}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono text-right text-slate-600">
+                                  {f.x.toLocaleString('el-GR', { maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono font-bold text-right text-blue-700">
+                                  {f.predictedY.toLocaleString('el-GR', {
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      Δεν υπάρχουν αρκετές έγκυρες ζευγαρωτές τιμές (απαιτούνται τουλάχιστον 3).
+                    </p>
+                  )}
                 </>
               )}
             </div>

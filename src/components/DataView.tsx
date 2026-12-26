@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -109,6 +109,37 @@ export const DataView: React.FC<DataViewProps> = ({
     onEditCell(editingCell.rowIndex, editingCell.column, editingValue);
     setEditingCell(null);
   };
+
+  // Global Ctrl+Z / Ctrl+Y keyboard shortcuts for inline cell editing undo/redo
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          onUndo();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (canRedo) {
+          e.preventDefault();
+          onRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [canUndo, canRedo, onUndo, onRedo]);
 
   const numericSet = useMemo(
     () => new Set(cleaningStats?.numericColumns || []),
@@ -666,7 +697,7 @@ export const DataView: React.FC<DataViewProps> = ({
                   type="button"
                   disabled={!canUndo}
                   onClick={onUndo}
-                  title="Αναίρεση αλλαγής (Undo)"
+                  title="Αναίρεση αλλαγής (Ctrl+Z)"
                   className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
@@ -675,7 +706,7 @@ export const DataView: React.FC<DataViewProps> = ({
                   type="button"
                   disabled={!canRedo}
                   onClick={onRedo}
-                  title="Επανάληψη αλλαγής (Redo)"
+                  title="Επανάληψη αλλαγής (Ctrl+Y)"
                   className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 border-l border-slate-200 disabled:opacity-35"
                 >
                   <Redo2 className="w-3.5 h-3.5" />
