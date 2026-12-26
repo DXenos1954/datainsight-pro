@@ -8,3 +8,7 @@ data
 !.env.example
 *.log
 bun.lock
+
+docs/
+marketing/
+
