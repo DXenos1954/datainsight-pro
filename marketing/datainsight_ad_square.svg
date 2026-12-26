@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" width="1080" height="1080">
+  <defs>
+    <linearGradient id="bgSq" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+    <linearGradient id="navyBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <filter id="cardSh" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.09"/>
+    </filter>
+  </defs>
+
+  <rect width="1080" height="1080" fill="url(#bgSq)"/>
+
+  <!-- Header Brand -->
+  <g transform="translate(64, 56)">
+    <rect x="0" y="0" width="244" height="46" rx="23" fill="#0F172A"/>
+    <circle cx="26" cy="23" r="7" fill="#3B82F6"/>
+    <text x="46" y="29" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="19" font-weight="800" fill="#FFFFFF">DataInsight <tspan fill="#60A5FA">Pro</tspan></text>
+
+    <rect x="748" y="4" width="204" height="38" rx="19" fill="#DBEAFE"/>
+    <text x="850" y="29" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#1D4ED8">3 ΔΩΡΕΑΝ AI ΑΝΑΛΥΣΕΙΣ</text>
+  </g>
+
+  <!-- Main Headline -->
+  <text x="540" y="176" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="50" font-weight="900" fill="#0F172A">Τέλος στα λάθη στο Excel.</text>
+  <text x="540" y="232" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="30" font-weight="600" fill="#475569">Αυτόματη επικύρωση τύπων &amp; έτοιμες παρουσιάσεις AI</text>
+
+  <!-- BEFORE Card -->
+  <g transform="translate(64, 286)" filter="url(#cardSh)">
+    <rect x="0" y="0" width="440" height="516" rx="24" fill="#FFFFFF" stroke="#FECACA" stroke-width="2.5"/>
+    <rect x="0" y="0" width="440" height="62" rx="24" fill="#FEF2F2"/>
+    <rect x="0" y="34" width="440" height="28" fill="#FEF2F2"/>
+    <text x="28" y="40" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#DC2626">✕  ΠΡΙΝ — Χειροκίνητο Excel</text>
+
+    <!-- Messy cells -->
+    <g transform="translate(26, 86)">
+      <rect x="0" y="0" width="388" height="64" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+      <text x="18" y="27" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#991B1B">E5: =C5-D5  →  49.999 €</text>
+      <text x="18" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#B91C1C">Λανθασμένο αποθηκευμένο αποτέλεσμα</text>
+
+      <rect x="0" y="80" width="388" height="64" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+      <text x="18" y="107" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#92400E">F11: "85O"  (γράμμα O αντί 0)</text>
+      <text x="18" y="129" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#B45309">Χαλάει το άθροισμα SUM της στήλης</text>
+
+      <rect x="0" y="160" width="388" height="64" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+      <text x="18" y="187" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#991B1B">G14: #DIV/0!  ·  H8: #VALUE!</text>
+      <text x="18" y="209" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#B91C1C">Σφάλματα τύπων &amp; διπλότυπες γραμμές</text>
+
+      <rect x="0" y="240" width="388" height="64" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+      <text x="18" y="267" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#475569">⏱ 3+ ώρες χαμένος χρόνος</text>
+      <text x="18" y="289" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#64748B">για έλεγχο, γραφήματα &amp; PowerPoint</text>
+    </g>
+
+    <rect x="26" y="424" width="388" height="64" rx="14" fill="#FEE2E2"/>
+    <text x="220" y="463" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" fill="#B91C1C">Ακεραιότητα: 64% · Κίνδυνος Λάθους</text>
+  </g>
+
+  <!-- Center Arrow Badge -->
+  <g transform="translate(504, 504)">
+    <circle cx="36" cy="36" r="36" fill="#2563EB" filter="url(#cardSh)"/>
+    <path d="M22 36 L48 36 M39 25 L50 36 L39 47" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+
+  <!-- AFTER Card -->
+  <g transform="translate(576, 286)" filter="url(#cardSh)">
+    <rect x="0" y="0" width="440" height="516" rx="24" fill="#FFFFFF" stroke="#86EFAC" stroke-width="2.5"/>
+    <rect x="0" y="0" width="440" height="62" rx="24" fill="#ECFDF5"/>
+    <rect x="0" y="34" width="440" height="28" fill="#ECFDF5"/>
+    <text x="28" y="40" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#047857">✓  ΜΕΤΑ — DataInsight Pro</text>
+
+    <!-- Fixed items -->
+    <g transform="translate(26, 86)">
+      <rect x="0" y="0" width="388" height="64" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+      <text x="18" y="27" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#065F46">E5 → 52.300 €  ✓ Επικυρώθηκε</text>
+      <text x="18" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#047857">Αυτόματος επανυπολογισμός Excel</text>
+
+      <rect x="0" y="80" width="388" height="64" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+      <text x="18" y="107" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#065F46">F11 → 850  ·  SUM → 1.362.200 €</text>
+      <text x="18" y="129" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#047857">Αυτόματη διόρθωση τυπογραφικών &amp; συνόλων</text>
+
+      <rect x="0" y="160" width="388" height="64" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+      <text x="18" y="187" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#1E40AF">📈 Στατιστική, Pearson &amp; Πρόβλεψη</text>
+      <text x="18" y="209" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#1D4ED8">Γραμμική παλινδρόμηση R² + 3-step forecast</text>
+
+      <rect x="0" y="240" width="388" height="64" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+      <text x="18" y="267" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#1E40AF">⚡ Έτοιμο σε 15 δευτερόλεπτα</text>
+      <text x="18" y="289" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#1D4ED8">Εξαγωγή σε PowerPoint, Word, PDF &amp; Excel</text>
+    </g>
+
+    <rect x="26" y="424" width="388" height="64" rx="14" fill="#10B981"/>
+    <text x="220" y="463" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" fill="#FFFFFF">✓ Ακεραιότητα: 100% Έτοιμο!</text>
+  </g>
+
+  <!-- Bottom CTA Banner -->
+  <g transform="translate(64, 856)">
+    <rect x="0" y="0" width="952" height="164" rx="24" fill="url(#navyBar)"/>
+    <text x="44" y="64" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF">Δοκίμασέ το Δωρεάν Σήμερα</text>
+    <text x="44" y="102" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="19" fill="#CBD5E1">Πακέτα από €20 · Έκπτωση 20% με κωδικό <tspan font-weight="800" fill="#34D399">LAUNCH20</tspan></text>
+    <text x="44" y="136" font-family="Consolas, monospace" font-size="16" fill="#93C5FD">datainsight-pro-pqld.onrender.com   ·   Viva.com · IRIS · IBAN · Τιμολόγιο</text>
+
+    <rect x="698" y="44" width="214" height="72" rx="16" fill="#2563EB"/>
+    <text x="805" y="88" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="800" fill="#FFFFFF">Ξεκίνα Δωρεάν →</text>
+  </g>
+</svg>

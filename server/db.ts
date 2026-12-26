@@ -125,6 +125,7 @@ class HybridDatabase {
 
     this.initialized = true;
     await this.bootstrapAdminAccount();
+    await this.bootstrapDefaultCoupons();
   }
 
   private async createPostgresTables(): Promise<void> {
@@ -303,6 +304,45 @@ class HybridDatabase {
         subscriptionStatus: 'active',
         isActive: true,
       });
+    }
+  }
+
+  private async bootstrapDefaultCoupons(): Promise<void> {
+    try {
+      const existing = await this.listCoupons();
+      if (existing.length > 0) return;
+
+      const now = new Date().toISOString();
+      const defaults: Array<{
+        code: string;
+        type: 'percent' | 'credits';
+        value: number;
+        maxUses: number;
+      }> = [
+        { code: 'LAUNCH20', type: 'percent', value: 20, maxUses: 100 },
+        { code: 'B2BTRIAL10', type: 'credits', value: 10, maxUses: 50 },
+        { code: 'ACCOUNTANT30', type: 'percent', value: 30, maxUses: 30 },
+        { code: 'VIPFREE5', type: 'credits', value: 5, maxUses: 200 },
+      ];
+
+      for (const item of defaults) {
+        await this.createCoupon({
+          id: `cpn_${crypto.randomUUID().slice(0, 10)}`,
+          code: item.code,
+          type: item.type,
+          value: item.value,
+          maxUses: item.maxUses,
+          usedCount: 0,
+          expiresAt: null,
+          isActive: true,
+          createdAt: now,
+        });
+      }
+      console.log(
+        '[Billing] Bootstrapped 4 default marketing promo coupons (LAUNCH20, B2BTRIAL10, ACCOUNTANT30, VIPFREE5)'
+      );
+    } catch (err) {
+      console.error('[Billing] Failed to bootstrap default coupons:', err);
     }
   }
 

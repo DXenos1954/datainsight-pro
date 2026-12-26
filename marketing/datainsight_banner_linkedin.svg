@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 628" width="1200" height="628">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="78%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="22%" cy="82%" r="40%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="btnGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="125%" height="125%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="628" fill="url(#bg)"/>
+  <rect width="1200" height="628" fill="url(#glow1)"/>
+  <rect width="1200" height="628" fill="url(#glow2)"/>
+
+  <!-- Subtle Grid -->
+  <g stroke="#334155" stroke-opacity="0.18" stroke-width="1">
+    <line x1="0" y1="120" x2="1200" y2="120"/>
+    <line x1="0" y1="240" x2="1200" y2="240"/>
+    <line x1="0" y1="360" x2="1200" y2="360"/>
+    <line x1="0" y1="480" x2="1200" y2="480"/>
+    <line x1="200" y1="0" x2="200" y2="628"/>
+    <line x1="400" y1="0" x2="400" y2="628"/>
+    <line x1="600" y1="0" x2="600" y2="628"/>
+    <line x1="800" y1="0" x2="800" y2="628"/>
+    <line x1="1000" y1="0" x2="1000" y2="628"/>
+  </g>
+
+  <!-- Left Column: Brand & Copy -->
+  <g transform="translate(68, 64)">
+    <!-- Brand pill -->
+    <rect x="0" y="0" width="232" height="40" rx="20" fill="#1E293B" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="22" cy="20" r="6" fill="#10B981"/>
+    <text x="38" y="25" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">DataInsight <tspan fill="#60A5FA">Pro</tspan></text>
+
+    <!-- Eyebrow -->
+    <text x="0" y="84" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="1.6" fill="#34D399">EXCEL · CSV · AI ANALYTICS · POWERPOINT</text>
+
+    <!-- Main Headline -->
+    <text x="0" y="142" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="46" font-weight="800" fill="#FFFFFF">Από ακατέργαστο Excel</text>
+    <text x="0" y="198" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="46" font-weight="800" fill="#FFFFFF">σε έτοιμη παρουσίαση</text>
+    <text x="0" y="254" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="46" font-weight="800" fill="#60A5FA">σε δευτερόλεπτα.</text>
+
+    <!-- Subcopy -->
+    <text x="0" y="302" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="18" fill="#CBD5E1">Αυτόματη μαθηματική επικύρωση τύπων, διόρθωση σφαλμάτων</text>
+    <text x="0" y="328" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="18" fill="#CBD5E1">(#DIV/0!, SUM), στατιστική πρόβλεψη &amp; εξαγωγή PPTX / Word / PDF.</text>
+
+    <!-- CTA Button + Free badge -->
+    <g transform="translate(0, 366)">
+      <rect x="0" y="0" width="290" height="56" rx="12" fill="url(#btnGrad)"/>
+      <text x="145" y="34" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF">Δωρεάν Δοκιμή (3 AI Credits)</text>
+
+      <rect x="306" y="0" width="215" height="56" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1.5"/>
+      <text x="413" y="25" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12" font-weight="600" fill="#94A3B8">ΠΛΗΡΩΜΕΣ ΕΛΛΑΔΑΣ</text>
+      <text x="413" y="44" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="#E2E8F0">Κάρτα · IRIS · IBAN</text>
+    </g>
+
+    <!-- Footer URL -->
+    <text x="0" y="476" font-family="Consolas, monospace" font-size="14" fill="#94A3B8">datainsight-pro-pqld.onrender.com   ·   Πακέτα από €20   ·   100% Ελληνικά &amp; EN</text>
+  </g>
+
+  <!-- Right Column: Glassmorphic App Preview Card -->
+  <g transform="translate(658, 72)" filter="url(#shadow)">
+    <rect x="0" y="0" width="474" height="484" rx="20" fill="#1E293B" fill-opacity="0.92" stroke="#334155" stroke-width="1.5"/>
+
+    <!-- Window Topbar -->
+    <circle cx="26" cy="24" r="6" fill="#EF4444"/>
+    <circle cx="46" cy="24" r="6" fill="#F59E0B"/>
+    <circle cx="66" cy="24" r="6" fill="#10B981"/>
+    <text x="92" y="29" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#94A3B8">Q4_Sales_Report.xlsx — Έλεγχος &amp; Πρόβλεψη</text>
+
+    <!-- Health Score Badge -->
+    <rect x="24" y="48" width="426" height="66" rx="12" fill="#0F172A" stroke="#1E3A8A" stroke-width="1.2"/>
+    <text x="42" y="74" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#94A3B8">ΑΚΕΡΑΙΟΤΗΤΑ ΜΑΘΗΜΑΤΙΚΩΝ ΤΥΠΩΝ</text>
+    <text x="42" y="99" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="800" fill="#34D399">99.4% Health Score</text>
+    <rect x="304" y="64" width="130" height="32" rx="16" fill="#064E3B" stroke="#10B981" stroke-width="1"/>
+    <text x="369" y="85" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#6EE7B7">✓ 14 Διορθώσεις</text>
+
+    <!-- Auto-Fixed Audit Rows -->
+    <g transform="translate(24, 130)">
+      <rect x="0" y="0" width="426" height="128" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+      <text x="16" y="24" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#CBD5E1">ΑΥΤΟΜΑΤΕΣ ΔΙΟΡΘΩΣΕΙΣ ΣΦΑΛΜΑΤΩΝ</text>
+
+      <!-- Row 1 -->
+      <rect x="14" y="36" width="398" height="26" rx="6" fill="#1E293B"/>
+      <text x="24" y="53" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#60A5FA">E5</text>
+      <text x="64" y="53" font-family="Consolas, monospace" font-size="12" fill="#FCA5A5" text-decoration="line-through">49.999</text>
+      <text x="122" y="53" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#94A3B8">→</text>
+      <text x="142" y="53" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#34D399">52.300 €</text>
+      <text x="234" y="53" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#94A3B8">Επανυπολογισμός =C5-D5</text>
+
+      <!-- Row 2 -->
+      <rect x="14" y="66" width="398" height="26" rx="6" fill="#1E293B"/>
+      <text x="24" y="83" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#60A5FA">F11</text>
+      <text x="64" y="83" font-family="Consolas, monospace" font-size="12" fill="#FCA5A5" text-decoration="line-through">"85O"</text>
+      <text x="122" y="83" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#94A3B8">→</text>
+      <text x="142" y="83" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#34D399">850</text>
+      <text x="234" y="83" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#94A3B8">Διόρθωση OCR/τυπογραφικού</text>
+
+      <!-- Row 3 -->
+      <rect x="14" y="96" width="398" height="26" rx="6" fill="#1E293B"/>
+      <text x="24" y="113" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#60A5FA">C16</text>
+      <text x="64" y="113" font-family="Consolas, monospace" font-size="12" fill="#FCA5A5" text-decoration="line-through">#DIV/0!</text>
+      <text x="122" y="113" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#94A3B8">→</text>
+      <text x="142" y="113" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#34D399">1.362.200</text>
+      <text x="234" y="113" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#94A3B8">Επικύρωση SUM(C2:C15)</text>
+    </g>
+
+    <!-- Regression & Forecast Mini Chart -->
+    <g transform="translate(24, 274)">
+      <rect x="0" y="0" width="426" height="136" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+      <text x="16" y="24" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#CBD5E1">ΠΑΛΙΝΔΡΟΜΗΣΗ &amp; ΠΡΟΒΛΕΨΗ (R² = 0.94)</text>
+      <text x="330" y="24" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#34D399">+18.6% τάση</text>
+
+      <!-- Chart grid -->
+      <line x1="20" y1="112" x2="406" y2="112" stroke="#334155" stroke-width="1"/>
+      <line x1="20" y1="80" x2="406" y2="80" stroke="#1E293B" stroke-width="1"/>
+      <line x1="20" y1="48" x2="406" y2="48" stroke="#1E293B" stroke-width="1"/>
+
+      <!-- Trend line -->
+      <polyline points="28,104 92,92 156,84 220,70 284,60" fill="none" stroke="#60A5FA" stroke-width="3.5" stroke-linecap="round"/>
+      <!-- Forecast dashed -->
+      <polyline points="284,60 340,48 398,38" fill="none" stroke="#34D399" stroke-width="3.5" stroke-dasharray="7,6" stroke-linecap="round"/>
+
+      <!-- Dots -->
+      <circle cx="28" cy="104" r="4.5" fill="#60A5FA"/>
+      <circle cx="92" cy="92" r="4.5" fill="#60A5FA"/>
+      <circle cx="156" cy="84" r="4.5" fill="#60A5FA"/>
+      <circle cx="220" cy="70" r="4.5" fill="#60A5FA"/>
+      <circle cx="284" cy="60" r="5" fill="#60A5FA"/>
+      <circle cx="340" cy="48" r="5" fill="#34D399"/>
+      <circle cx="398" cy="38" r="5.5" fill="#34D399"/>
+    </g>
+
+    <!-- Export Pills Footer -->
+    <g transform="translate(24, 426)">
+      <rect x="0" y="0" width="98" height="34" rx="8" fill="#1E3A8A"/>
+      <text x="49" y="22" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#DBEAFE">PowerPoint</text>
+
+      <rect x="109" y="0" width="98" height="34" rx="8" fill="#1E3A8A"/>
+      <text x="158" y="22" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#DBEAFE">Word .docx</text>
+
+      <rect x="218" y="0" width="98" height="34" rx="8" fill="#065F46"/>
+      <text x="267" y="22" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#D1FAE5">Excel .xlsx</text>
+
+      <rect x="327" y="0" width="99" height="34" rx="8" fill="#7C2D12"/>
+      <text x="376" y="22" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#FFEDD5">PDF Έκθεση</text>
+    </g>
+  </g>
+</svg>

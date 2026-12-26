@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920">
+  <defs>
+    <linearGradient id="storyBg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="50%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <radialGradient id="sGlow1" cx="50%" cy="28%" r="55%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sGlow2" cx="50%" cy="76%" r="50%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ctaGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1080" height="1920" fill="url(#storyBg)"/>
+  <rect width="1080" height="1920" fill="url(#sGlow1)"/>
+  <rect width="1080" height="1920" fill="url(#sGlow2)"/>
+
+  <!-- Top Brand Pill -->
+  <g transform="translate(366, 118)">
+    <rect x="0" y="0" width="348" height="64" rx="32" fill="#1E293B" stroke="#334155" stroke-width="2"/>
+    <circle cx="36" cy="32" r="10" fill="#10B981"/>
+    <text x="64" y="41" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="28" font-weight="800" fill="#FFFFFF">DataInsight <tspan fill="#60A5FA">Pro</tspan></text>
+  </g>
+
+  <!-- Big Hook Headline -->
+  <text x="540" y="294" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="3" fill="#34D399">ΓΙΑ ΛΟΓΙΣΤΕΣ · ΕΠΙΧΕΙΡΗΣΕΙΣ · ANALYSTS</text>
+  <text x="540" y="392" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="74" font-weight="900" fill="#FFFFFF">Χάνεις ώρες</text>
+  <text x="540" y="478" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="74" font-weight="900" fill="#FFFFFF">με λάθη στο</text>
+  <text x="540" y="564" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="74" font-weight="900" fill="#60A5FA">Excel;</text>
+
+  <!-- Center Showcase Card -->
+  <g transform="translate(88, 636)">
+    <rect x="0" y="0" width="904" height="694" rx="36" fill="#1E293B" fill-opacity="0.92" stroke="#334155" stroke-width="2.5"/>
+
+    <!-- Top Score Row -->
+    <rect x="44" y="44" width="816" height="122" rx="22" fill="#0F172A" stroke="#1E3A8A" stroke-width="2"/>
+    <text x="76" y="92" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#94A3B8">ΑΥΤΟΜΑΤΟΣ ΕΛΕΓΧΟΣ ΑΡΧΕΙΟΥ</text>
+    <text x="76" y="140" font-family="Segoe UI, Arial, sans-serif" font-size="40" font-weight="900" fill="#34D399">100% Ακεραιότητα</text>
+    <rect x="576" y="72" width="252" height="64" rx="32" fill="#064E3B" stroke="#10B981" stroke-width="2"/>
+    <text x="702" y="113" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="25" font-weight="800" fill="#6EE7B7">✓ Auto-Fix ON</text>
+
+    <!-- 4 Feature Steps -->
+    <g transform="translate(44, 200)">
+      <rect x="0" y="0" width="816" height="96" rx="20" fill="#0F172A"/>
+      <circle cx="52" cy="48" r="26" fill="#1E3A8A"/>
+      <text x="52" y="57" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#93C5FD">1</text>
+      <text x="102" y="44" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#FFFFFF">Μαθηματική Επικύρωση &amp; Διόρθωση</text>
+      <text x="102" y="76" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#94A3B8">SUM, IF, VLOOKUP, #DIV/0!, τυπογραφικά &amp; διπλότυπα</text>
+
+      <rect x="0" y="116" width="816" height="96" rx="20" fill="#0F172A"/>
+      <circle cx="52" cy="164" r="26" fill="#1E3A8A"/>
+      <text x="52" y="173" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#93C5FD">2</text>
+      <text x="102" y="160" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#FFFFFF">Στατιστική, Pearson &amp; Πρόβλεψη</text>
+      <text x="102" y="192" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#94A3B8">Γραμμική παλινδρόμηση R² &amp; πρόβλεψη 3 βημάτων</text>
+
+      <rect x="0" y="232" width="816" height="96" rx="20" fill="#0F172A"/>
+      <circle cx="52" cy="280" r="26" fill="#065F46"/>
+      <text x="52" y="289" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#6EE7B7">3</text>
+      <text x="102" y="276" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#FFFFFF">AI Ανάλυση &amp; Ερωτήσεις στα Ελληνικά</text>
+      <text x="102" y="308" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#94A3B8">Επιτελική σύνοψη, ευρήματα &amp; live AI Q&amp;A</text>
+
+      <rect x="0" y="348" width="816" height="96" rx="20" fill="#0F172A"/>
+      <circle cx="52" cy="396" r="26" fill="#065F46"/>
+      <text x="52" y="405" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#6EE7B7">4</text>
+      <text x="102" y="392" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#FFFFFF">Εξαγωγή με 1 Κλικ</text>
+      <text x="102" y="424" font-family="Segoe UI, Arial, sans-serif" font-size="20" fill="#94A3B8">PowerPoint (.pptx) · Word (.docx) · PDF · Καθαρό Excel</text>
+    </g>
+  </g>
+
+  <!-- Pricing & Promo Strip -->
+  <g transform="translate(88, 1384)">
+    <rect x="0" y="0" width="904" height="124" rx="24" fill="#1E293B" stroke="#334155" stroke-width="2"/>
+    <text x="452" y="54" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#FFFFFF">Ξεκίνα Δωρεάν · Πακέτα από €20</text>
+    <text x="452" y="96" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#94A3B8">Πληρωμή με Κάρτα (Viva / Stripe) · IRIS · Web Banking (IBAN)</text>
+  </g>
+
+  <!-- Bottom CTA Button -->
+  <g transform="translate(140, 1564)">
+    <rect x="0" y="0" width="800" height="114" rx="57" fill="url(#ctaGrad)"/>
+    <text x="400" y="70" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="36" font-weight="900" fill="#FFFFFF">Δοκίμασε 3 Δωρεάν AI Αναλύσεις →</text>
+  </g>
+
+  <!-- Footer Link -->
+  <text x="540" y="1754" text-anchor="middle" font-family="Consolas, monospace" font-size="26" font-weight="700" fill="#93C5FD">datainsight-pro-pqld.onrender.com</text>
+  <text x="540" y="1804" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#94A3B8">Κωδικός έκπτωσης 20%: <tspan font-weight="800" fill="#34D399">LAUNCH20</tspan></text>
+</svg>
